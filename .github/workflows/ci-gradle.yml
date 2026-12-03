@@ -65,8 +65,9 @@ jobs:
       - name: Test summary
         if: always()
         run: |
-          shopt -s nullglob
-          files=(build/test-results/test/*.xml)
+          # a single project keeps results in build/; a multi-project one in each module's build/
+          shopt -s nullglob globstar
+          files=(**/build/test-results/test/*.xml)
           [ ${#files[@]} -gt 0 ] || { echo "No test results found" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           tests=$(cat "${files[@]}" | grep -c '<testcase ' || true)
           failed=$(cat "${files[@]}" | grep -c '<failure' || true)
@@ -78,5 +79,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-report-${{ github.run_id }}-${{ strategy.job-index }}
-          path: ${{ inputs.working_directory }}/build/reports/tests/test
+          path: ${{ inputs.working_directory }}/**/build/reports/tests/test
           retention-days: 7
