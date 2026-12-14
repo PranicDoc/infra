@@ -37,7 +37,7 @@ aws configure set default.s3.addressing_style virtual
 url="$(aws --endpoint-url http://s3.test:8333 s3 presign "s3://$BUCKET/a/report.pdf" --expires-in 300)"
 case "$url" in http://pranicdoc-uat.s3.test:8333/*X-Amz-Signature=*) ok "link is virtual-host and signed" ;; *) bad "unexpected link: ${url%%\?*}" ;; esac
 code="$(status "$url")"
-if [ "$code" = 200 ] && cmp -s /tmp/body /tmp/sent; then ok "presigned download returns the same bytes"; else bad "presigned download: HTTP $code, sent $(wc -c < /tmp/sent) bytes, got $(wc -c < /tmp/body)"; echo "got: $(head -c 300 /tmp/body | tr -c "[:print:]\n" .)"; aws --endpoint-url http://s3.test:8333 s3api head-object --bucket "$BUCKET" --key a/report.pdf; fi
+if [ "$code" = 200 ] && [ "$(sha256sum < /tmp/body)" = "$(sha256sum < /tmp/sent)" ]; then ok "presigned download returns the same bytes"; else bad "presigned download: HTTP $code, $(wc -c < /tmp/body) bytes"; fi
 
 last="${url: -1}"; other=0; [ "$last" = 0 ] && other=1
 code="$(status "${url%?}$other")"
