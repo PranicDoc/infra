@@ -11,11 +11,11 @@ inputs:
     description: cph-ui image reference
     required: true
   pdfworker_image:
-    description: pdfworker image reference
-    required: true
+    description: pdfworker image reference (blank = the newest release)
+    default: ""
   creditservice_image:
-    description: creditservice image reference
-    required: true
+    description: creditservice image reference (blank = the newest release)
+    default: ""
   tests_dir:
     description: cph's e2e folder, checked out on the runner
     required: true
@@ -44,7 +44,13 @@ runs:
         UI_IMAGE: ${{ inputs.ui_image }}
         PDFWORKER_IMAGE: ${{ inputs.pdfworker_image }}
         CREDITSERVICE_IMAGE: ${{ inputs.creditservice_image }}
+        REGISTRY_USER: ${{ github.actor }}
+        REGISTRY_TOKEN: ${{ inputs.registry_token }}
       run: |
+        latest="$GITHUB_ACTION_PATH/../../../scripts/env/latest-image.sh"
+        PDFWORKER_IMAGE="${PDFWORKER_IMAGE:-$(bash "$latest" pdfworker)}"
+        CREDITSERVICE_IMAGE="${CREDITSERVICE_IMAGE:-$(bash "$latest" creditservice)}"
+        echo "pdfworker: $PDFWORKER_IMAGE, creditservice: $CREDITSERVICE_IMAGE"
         # Download links are signed as <bucket>.<storage host>; both names must reach the storage.
         echo "127.0.0.1 s3.test pranicdoc-uat.s3.test" | sudo tee -a /etc/hosts >/dev/null
         file="$RUNNER_TEMP/uat.env"
