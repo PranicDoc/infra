@@ -230,6 +230,21 @@ services:
       BUCKET: ${STORAGE_BUCKET:?}
     depends_on: [storage]
 
+  # Test accounts; run by scripts/env/up.sh once cph has created the tables.
+  seed:
+    image: postgres:16-alpine
+    profiles: [tools]
+    depends_on:
+      postgres: {condition: service_healthy}
+    entrypoint: ["psql", "-h", "postgres", "-U", "uat", "-d", "pranic_doc", "-v", "ON_ERROR_STOP=1", "-q", "-1", "-f", "/seed.sql"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      HEALER_A_PASSWORD: ${HEALER_A_PASSWORD:?}
+      HEALER_B_PASSWORD: ${HEALER_B_PASSWORD:?}
+    volumes:
+      - ./seed/seed.sql:/seed.sql:ro
+
 volumes:
   postgres_data:
   storage_data:

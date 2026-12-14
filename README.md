@@ -72,6 +72,18 @@ that touches the VM is Ansible (`.github/actions/ansible-vm`), so the tooling is
 If the project moves into a Cloud Identity org, override `iam.allowedPolicyMemberDomains` on it.
 Otherwise the `allUsers` invoker on cph and creditService is blocked.
 
+## UAT stack
+`uat/` is a throwaway copy of the whole app (own Postgres, Redis and S3 storage, no production data) for
+end-to-end and security testing. The `e2e-stack` action starts it and runs cph's Playwright journeys;
+`UAT stack` runs that action on changes here. By hand, with Docker:
+
+```bash
+bash scripts/env/gen-env.sh my.env      # then fill in the image and URL lines of uat/.env.example
+bash scripts/env/up.sh my.env           # start and seed; safe to repeat
+bash scripts/env/smoke.sh my.env http://localhost
+bash scripts/env/reset.sh my.env        # wipe the data and start again
+```
+
 ## Releasing and deploying
 Every app repo (cph, pdfWorker, credit-service) has the same three workflows; the logic lives here.
 
