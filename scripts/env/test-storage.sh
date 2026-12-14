@@ -5,9 +5,7 @@
 # Run: bash scripts/env/test-storage.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-export STORAGE_HOST=s3.test STORAGE_BUCKET=pranicdoc-uat
-export STORAGE_ACCESS_KEY=uat-test STORAGE_SECRET_KEY
-STORAGE_SECRET_KEY="$(openssl rand -hex 24)"
+. "$ROOT/scripts/env/test-placeholders.sh"
 export CI_STORAGE_ALIAS=s3.test CI_BUCKET_ALIAS=pranicdoc-uat.s3.test
 compose=(docker compose -p uat-storage-test -f "$ROOT/uat/docker-compose.yml")
 cleanup() { "${compose[@]}" --profile tools down -v >/dev/null 2>&1 || true; }

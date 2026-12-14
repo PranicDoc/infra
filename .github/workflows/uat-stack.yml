@@ -15,3 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/env/test-storage.sh
+
+  parts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/env/test-stack-parts.sh
