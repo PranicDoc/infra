@@ -1,0 +1,79 @@
+# new-env.yml's two risky parts: it must refuse a machine that is something else, and a second run
+# must keep the secrets. Run: ansible-playbook -i localhost, tests/new-env.yml
+- name: New environment guard and files
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    playbook_dir_of_repo: "{{ playbook_dir }}/../.."
+  tasks:
+    - name: Scratch dir
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Guard cases
+      ansible.builtin.include_tasks: new-env-guard-case.yml
+      loop:
+        - { name: "a fresh server", env_name: uat, domain: app-uat.healingark.in, marker: "", compose: false, allowed: true }
+        - { name: "a second run", env_name: uat, domain: app-uat.healingark.in, marker: uat, compose: true, allowed: true }
+        - { name: "another environment's server", env_name: uat, domain: app-uat.healingark.in, marker: qa, compose: true, allowed: false }
+        - { name: "prod's VM (compose file, no marker)", env_name: uat, domain: app-uat.healingark.in, marker: "", compose: true, allowed: false }
+        - { name: "the name prod", env_name: prod, domain: app-uat.healingark.in, marker: "", compose: false, allowed: false }
+        - { name: "a name with a space", env_name: "a b", domain: app-uat.healingark.in, marker: "", compose: false, allowed: false }
+        - { name: "prod's domain", env_name: uat, domain: app.healingark.in, marker: "", compose: false, allowed: false }
+        - { name: "a foreign domain", env_name: uat, domain: app.example.com, marker: "", compose: false, allowed: false }
+      loop_control:
+        loop_var: case
+
+    - name: First and second run
+      vars:
+        app_dir: "{{ scratch.path }}/app"
+        env_name: uat
+        domain: app-uat.healingark.in
+        secrets: { ADMIN_PASSWORD: "given $one #1" }
+        images: { cph: "r/cph:v1", ui: "r/ui:v1", pdfworker: "r/pdf:v1", creditservice: "r/credit:v1" }
+      block:
+        - name: First run
+          ansible.builtin.include_tasks: ../playbooks/new-env-tasks/files.yml
+
+        - name: Env file after the first run
+          ansible.builtin.slurp:
+            src: "{{ app_dir }}/.env"
+          register: first
+
+        - name: Second run, newer image
+          ansible.builtin.include_tasks: ../playbooks/new-env-tasks/files.yml
+          vars:
+            secrets: { ADMIN_PASSWORD: "different" }
+            images: { cph: "r/cph:v2", ui: "r/ui:v1", pdfworker: "r/pdf:v1", creditservice: "r/credit:v1" }
+
+        - name: Env file after the second run
+          ansible.builtin.slurp:
+            src: "{{ app_dir }}/.env"
+          register: second
+
+        - name: Files where deploy.yml and the scripts look
+          ansible.builtin.stat:
+            path: "{{ app_dir }}/{{ item }}"
+          loop: [docker-compose.yml, nginx/server.conf, seed/seed.sql, scripts/env/up.sh, .environment]
+          register: placed
+
+        - name: Secrets kept, addresses set, images updated
+          vars:
+            before: "{{ (first.content | b64decode).split('\n') }}"
+            after: "{{ (second.content | b64decode).split('\n') }}"
+          ansible.builtin.assert:
+            that:
+              - "\"ADMIN_PASSWORD='given $one #1'\" in after"
+              - before | reject('match', '^CPH_IMAGE=') | list == after | reject('match', '^CPH_IMAGE=') | list
+              - "'CPH_IMAGE=r/cph:v2' in after"
+              - "'BASE_URL=https://app-uat.healingark.in' in after"
+              - "'NGINX_CONF=server' in after"
+              - after | select('match', '^POSTGRES_PASSWORD=') | list | length == 1
+              - placed.results | map(attribute='stat.exists') | list is all
+
+    - name: Remove the scratch dir
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

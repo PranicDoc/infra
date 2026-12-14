@@ -1,0 +1,182 @@
+---
+# Turns a fresh Ubuntu server into an environment, or updates one. Run by scripts/env/new-env.sh.
+#
+#   ansible-playbook playbooks/new-env.yml -i inventory/server.yml -e ansible_host=<ip> -e "@vars.json"
+#
+# vars.json: env_name, domain (its DNS records, s3.<domain> and pranicdoc-uat.s3.<domain> must point
+# at the server), deploy_public_key, deploy_key_file (its private key on this machine), images
+# ({service: ref}), secrets (optional {NAME: value}), registry_user, registry_token.
+- name: Create or update a server environment
+  hosts: server
+  become: true
+  vars:
+    env_name: ""
+    domain: ""
+    deploy_public_key: ""
+    deploy_key_file: ""
+    images: {}
+    registry: ghcr.io
+    registry_user: ""
+    registry_token: ""
+    playbook_dir_of_repo: "{{ playbook_dir }}/../.."
+    outputs_file: "{{ lookup('env', 'RUNNER_TEMP') | default('/tmp', true) }}/env-outputs.json"
+  pre_tasks:
+    - name: Inputs were given
+      ansible.builtin.assert:
+        that:
+          - deploy_public_key | length > 0
+          - deploy_key_file | length > 0
+          - images.keys() | difference(service_images.keys()) | length == 0
+          - service_images.keys() | difference(images.keys()) | length == 0
+        fail_msg: Pass deploy_public_key, deploy_key_file and one image for each of cph, ui, pdfworker, creditservice.
+
+    - name: Right machine
+      ansible.builtin.include_tasks: new-env-tasks/guard.yml
+
+    - name: Deploy key
+      ansible.builtin.lineinfile:
+        path: "~{{ ansible_user }}/.ssh/authorized_keys"
+        line: "{{ deploy_public_key }}"
+        create: true
+        owner: "{{ ansible_user }}"
+        mode: "0600"
+
+    # A new server has nothing running, so Docker may restart to pick up its log settings.
+    - name: Is anything installed yet
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/docker-compose.yml"
+      register: installed
+
+    - name: Docker restart allowed on a new server
+      ansible.builtin.set_fact:
+        docker_allow_restart: "{{ not installed.stat.exists }}"
+
+  roles:
+    - base
+    - docker
+
+  tasks:
+    - name: Tools the scripts use
+      ansible.builtin.apt:
+        name: [cron, openssl, ufw]
+        state: present
+
+    - name: Firewall lets SSH, HTTP and HTTPS in
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: ["22", "80", "443"]
+
+    - name: Firewall on, everything else refused
+      community.general.ufw:
+        state: enabled
+        default: deny
+        direction: incoming
+
+    - name: Stack files and .env
+      ansible.builtin.include_tasks: new-env-tasks/files.yml
+
+    - name: Start with a throwaway registry login
+      block:
+        - name: Scratch Docker config
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: docker-config
+          register: docker_config_dir
+
+        - name: Registry login
+          ansible.builtin.command:
+            cmd: docker login {{ registry }} -u {{ registry_user }} --password-stdin
+            stdin: "{{ registry_token }}"
+          environment:
+            DOCKER_CONFIG: "{{ docker_config_dir.path }}"
+          changed_when: false
+          no_log: true
+
+        - name: Start and seed the stack
+          ansible.builtin.command:
+            cmd: bash {{ app_dir }}/scripts/env/up.sh {{ app_dir }}/.env
+          environment:
+            DOCKER_CONFIG: "{{ docker_config_dir.path }}"
+          changed_when: true
+
+      always:
+        - name: Forget the registry login
+          ansible.builtin.file:
+            path: "{{ docker_config_dir.path }}"
+            state: absent
+          when: docker_config_dir.path is defined
+
+    - name: Certificate
+      ansible.builtin.command:
+        cmd: bash {{ app_dir }}/scripts/env/cert.sh {{ app_dir }}/.env
+      changed_when: true
+
+    - name: Daily certificate renewal
+      ansible.builtin.cron:
+        name: certificate renewal
+        hour: "4"
+        minute: "17"
+        job: /bin/bash {{ app_dir }}/scripts/env/cert.sh {{ app_dir }}/.env > /var/log/cert-renewal.log 2>&1
+
+    - name: Weekly prune of unused images
+      ansible.builtin.cron:
+        name: docker image prune
+        weekday: "{{ image_prune_weekday }}"
+        hour: "{{ image_prune_hour }}"
+        minute: "0"
+        job: /usr/bin/docker image prune -af --filter "until=168h" > /dev/null 2>&1
+
+    - name: Smoke test
+      ansible.builtin.command:
+        cmd: bash {{ app_dir }}/scripts/env/smoke.sh {{ app_dir }}/.env https://{{ domain }}
+      changed_when: false
+
+    - name: Read the accounts
+      ansible.builtin.slurp:
+        src: "{{ app_dir }}/.env"
+      register: env_content
+      no_log: true
+
+    - name: Accounts for the caller
+      ansible.builtin.copy:
+        content: >-
+          {{ {'admin': {'username': 'admin@uat.example.com',
+                        'password': lines | select('match', '^ADMIN_PASSWORD=') | first | regex_replace("^[A-Z_]+='?(.*?)'?$", '\1')},
+              'healer_a': {'username': 'healer.a@uat.example.com',
+                           'password': lines | select('match', '^HEALER_A_PASSWORD=') | first | regex_replace("^[A-Z_]+='?(.*?)'?$", '\1')}} | to_json }}
+        dest: "{{ outputs_file }}"
+        mode: "0600"
+      vars:
+        lines: "{{ (env_content.content | b64decode).split('\n') }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    # Last, so a run that fails above can simply be started again with the password.
+    - name: The deploy key signs in
+      ansible.builtin.command:
+        cmd: >-
+          ssh -i {{ deploy_key_file }} -o BatchMode=yes -o IdentitiesOnly=yes -o ControlPath=none
+          -o PreferredAuthentications=publickey -o StrictHostKeyChecking=accept-new
+          {{ ansible_user }}@{{ ansible_host }} true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: No password sign-in over SSH
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-no-password.conf
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
