@@ -1,0 +1,120 @@
+name: End-to-end tests against a throwaway stack
+description: >
+  Starts the whole app from uat/ with new secrets, seeds test accounts and runs cph's Playwright
+  journeys against it (one retry). Everything is removed afterwards.
+
+inputs:
+  cph_image:
+    description: cph image reference (a registry reference or one already built on this runner)
+    required: true
+  ui_image:
+    description: cph-ui image reference
+    required: true
+  pdfworker_image:
+    description: pdfworker image reference
+    required: true
+  creditservice_image:
+    description: creditservice image reference
+    required: true
+  tests_dir:
+    description: cph's e2e folder, checked out on the runner
+    required: true
+  registry_token:
+    description: Token that may read the images on ghcr.io
+    required: true
+
+outputs:
+  tests_failed:
+    description: "true only when both Playwright attempts failed (not when the stack or an install did)"
+    value: ${{ steps.test.outputs.tests_failed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Sign in to the registry
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.registry_token }}
+      run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+    - name: Environment file
+      shell: bash
+      env:
+        CPH_IMAGE: ${{ inputs.cph_image }}
+        UI_IMAGE: ${{ inputs.ui_image }}
+        PDFWORKER_IMAGE: ${{ inputs.pdfworker_image }}
+        CREDITSERVICE_IMAGE: ${{ inputs.creditservice_image }}
+      run: |
+        # Download links are signed as <bucket>.<storage host>; both names must reach the storage.
+        echo "127.0.0.1 s3.test pranicdoc-uat.s3.test" | sudo tee -a /etc/hosts >/dev/null
+        file="$RUNNER_TEMP/uat.env"
+        rm -f "$file"
+        for key in CPH_IMAGE UI_IMAGE PDFWORKER_IMAGE CREDITSERVICE_IMAGE; do
+          printf '%s=%s\n' "$key" "${!key}" >> "$file"
+        done
+        printf '%s\n' BASE_URL=http://localhost STORAGE_ENDPOINT=http://s3.test:8333 STORAGE_HOST=s3.test \
+          CI_STORAGE_ALIAS=s3.test CI_BUCKET_ALIAS=pranicdoc-uat.s3.test >> "$file"
+        bash "$GITHUB_ACTION_PATH/../../../scripts/env/gen-env.sh" "$file"
+        sed -nE "s/^[A-Z_]*(PASSWORD|SECRET|_KEY)='(.*)'$/::add-mask::\2/p" "$file"
+
+    - name: Start and seed the stack
+      shell: bash
+      run: |
+        root="$GITHUB_ACTION_PATH/../../.."
+        file="$RUNNER_TEMP/uat.env"
+        rows() {
+          docker compose -f "$root/uat/docker-compose.yml" --env-file "$file" exec -T postgres \
+            psql -U uat -d pranic_doc -tAc 'select (select count(*) from healer), (select count(*) from user_role), (select count(*) from consent)'
+        }
+        bash "$root/scripts/env/up.sh" "$file"
+        before="$(rows)"
+        bash "$root/scripts/env/up.sh" "$file"
+        after="$(rows)"
+        [ "$before" = "$after" ] || { echo "::error::seeding twice changed the rows: $before then $after"; exit 1; }
+        bash "$root/scripts/env/smoke.sh" "$file" http://localhost
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+
+    - name: Install the tests
+      shell: bash
+      env:
+        TESTS_DIR: ${{ inputs.tests_dir }}
+      run: |
+        cd "$TESTS_DIR"
+        npm ci
+        npx playwright install --with-deps chromium
+
+    - name: Run end-to-end tests
+      id: test
+      shell: bash
+      env:
+        TESTS_DIR: ${{ inputs.tests_dir }}
+        E2E_BASE_URL: http://localhost
+        E2E_USERNAME: healer.a@uat.example.com
+      run: |
+        E2E_PASSWORD="$(sed -n "s/^HEALER_A_PASSWORD='\(.*\)'$/\1/p" "$RUNNER_TEMP/uat.env")"
+        export E2E_PASSWORD
+        cd "$TESTS_DIR"
+        for attempt in 1 2; do
+          E2E_ATTEMPT=$attempt npx playwright test && exit 0
+          echo "::warning::end-to-end attempt $attempt failed"
+        done
+        echo "tests_failed=true" >> "$GITHUB_OUTPUT"
+        exit 1
+
+    - name: Stack logs
+      if: failure()
+      shell: bash
+      run: |
+        [ -f "$RUNNER_TEMP/uat.env" ] || exit 0
+        docker compose -f "$GITHUB_ACTION_PATH/../../../uat/docker-compose.yml" --env-file "$RUNNER_TEMP/uat.env" logs --tail=200
+
+    - name: Remove the stack
+      if: always()
+      shell: bash
+      run: |
+        [ -f "$RUNNER_TEMP/uat.env" ] || exit 0
+        docker compose -f "$GITHUB_ACTION_PATH/../../../uat/docker-compose.yml" --env-file "$RUNNER_TEMP/uat.env" --profile tools down -v
+        rm -f "$RUNNER_TEMP/uat.env"
