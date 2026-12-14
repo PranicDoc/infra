@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the "Validate environment" step of deploy-vm.yml and deploy-cloudrun.yml: only prod and uat
-# are accepted (approval is skipped only for exactly uat, so anything else must not get through).
+# Runs the "Validate environment" step of deploy-vm.yml and deploy-cloudrun.yml. Cloud Run accepts
+# only prod and uat. The VM workflow accepts any well-formed name (server environments are created by
+# name); what stops it reaching the wrong VM is its per-environment secrets (test-deploy-target.sh).
 # Run: bash scripts/release/test-deploy-env.sh
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,11 +14,13 @@ wf = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
 print(next(s["run"] for s in wf["jobs"]["check"]["steps"] if s.get("name") == "Validate environment"))
 PYCODE
   ) || { echo "FAIL: $wf has no check job / Validate environment step"; fails=$((fails + 1)); continue; }
-  for env in prod uat; do
+  good="prod uat"; bad_names=("production" "Prod" "staging" "")
+  if [ "$wf" = deploy-vm ]; then good="prod uat qa2 staging"; bad_names=("Prod" "a b" 'x;y' "a" "2qa" "qa-2" "qa_2" "abcdefghijklmnopqrstu" ""); fi
+  for env in $good; do
     ENVIRONMENT="$env" bash -c "$STEP" >/dev/null 2>&1 \
       && echo "ok:   $wf accepts $env" || { echo "FAIL: $wf rejects $env"; fails=$((fails + 1)); }
   done
-  for env in production Prod staging ""; do
+  for env in "${bad_names[@]}"; do
     ENVIRONMENT="$env" bash -c "$STEP" >/dev/null 2>&1 \
       && { echo "FAIL: $wf accepts '$env'"; fails=$((fails + 1)); } || echo "ok:   $wf rejects '$env'"
   done

@@ -94,7 +94,7 @@ Every app repo (cph, pdfWorker, credit-service) has the same three workflows; th
 | **Deploy** | you run it | `resolve-release.yml` → `build-image.yml` → `deploy-vm.yml` / `deploy-cloudrun.yml`. |
 
 Deploy inputs: **tag** (`vX.Y.Z`, or empty = the default branch's latest commit), **target** (`vm` | `cloudrun`),
-**environment** (`prod` | `uat`; for now `vm` must be `prod` and `cloudrun` must be `uat`), and in cph
+**environment** (`prod` | `uat`; `cloudrun` must be `uat`; `vm` takes `prod` or a server environment, below), and in cph
 **components** (`backend` | `ui` | `both`). It builds `<image>:<version>` at deploy time (an existing version
 is reused, never rebuilt), then:
 - **prod** waits for an `approve` comment on the issue it opens; `uat` doesn't.
@@ -104,6 +104,13 @@ is reused, never rebuilt), then:
   unhealthy it puts back the previous images and still fails. One deploy at a time (`.deploy.lock`;
   if a killed run left it behind, remove that directory on the VM).
 - **Cloud Run:** swaps the image and rolls traffic back if the health check fails (needs the GCP bootstrap).
+
+**VM environments:** `prod` uses the app repo's `VM_HOST`, `VM_USER` and `VM_SSH_KEY` (or `VM_PASSWORD`).
+Any other name is a server environment and uses `VM_HOST_<NAME>`, `VM_USER_<NAME>`, `VM_SSH_KEY_<NAME>`
+only; if one is missing the deploy stops. The deploy also checks that the server's
+`/opt/pranicdoc/.environment` carries that name. To keep those values in a GitHub environment instead,
+create environment `<name>` with them and set the repository variable `VM_USE_ENVIRONMENT_<NAME>=true`
+(private repos need a paid GitHub plan).
 
 **Env vars at deploy time:** the optional **env_vars** input takes `KEY=value` pairs separated by `;`
 (e.g. `LOG_LEVEL=info;FEATURE_X=true`; values can't contain `;`, `'` or line breaks). Values are masked in the

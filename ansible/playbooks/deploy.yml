@@ -17,10 +17,12 @@
 #
 # With a version, the registry login lives in a throwaway DOCKER_CONFIG directory, so the VM's
 # saved login (which legacy deploys and manual pulls rely on) is never touched.
-- name: Deploy services on the prod VM
-  hosts: prod
+- name: Deploy services on the VM
+  hosts: "{{ target_group | default('prod') }}"
   gather_facts: false
   vars:
+    target_group: prod # "server" for a server environment (inventory/server.yml)
+    env_name: "" # the environment being deployed; checked against the server's marker
     services: []
     version: ""
     registry: ghcr.io
@@ -44,6 +46,9 @@
         fail_msg: >-
           Pass -e '{"services": ["cph"], "version": "v1.4.0"}'; services must be among
           {{ service_images.keys() | list }}
+
+    - name: Right machine
+      ansible.builtin.include_tasks: deploy-tasks/check-environment.yml
 
     - name: One deploy at a time
       ansible.builtin.include_tasks: deploy-tasks/lock.yml

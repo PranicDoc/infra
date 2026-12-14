@@ -1,0 +1,16 @@
+# new-env.yml writes <app_dir>/.environment on a server it provisions. Without it (prod's VM) or with
+# another name, this deploy reached the wrong machine (a VM_HOST_<NAME> secret pointing elsewhere).
+- name: Read the server's environment marker
+  when: target_group == 'server'
+  ansible.builtin.slurp:
+    src: "{{ app_dir }}/.environment"
+  register: env_marker
+  failed_when: false
+
+- name: This server belongs to the environment being deployed
+  when: target_group == 'server'
+  ansible.builtin.assert:
+    that: (env_marker.content | default('') | b64decode | trim) == env_name
+    fail_msg: >-
+      This machine is not the '{{ env_name }}' server ({{ app_dir }}/.environment does not say so).
+      Check that environment's VM_HOST_<NAME> secret. Nothing was deployed.

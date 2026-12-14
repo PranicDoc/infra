@@ -51,8 +51,11 @@ jobs:
             exit 1
           fi
           case "$TARGET:$ENVIRONMENT" in
-            vm:prod|cloudrun:uat) ;;
-            vm:*)       echo "::error::vm requires prod (the VM is prod); got environment '$ENVIRONMENT'"; exit 1 ;;
+            cloudrun:uat) ;;
+            # prod or a server environment; deploy-vm.yml gives each name only its own server.
+            vm:*)
+              [[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9]{1,19}$ ]] \
+                || { echo "::error::vm needs an environment name of lower-case letters and digits; got '$ENVIRONMENT'"; exit 1; } ;;
             cloudrun:*) echo "::error::cloudrun requires uat (Cloud Run is UAT); got environment '$ENVIRONMENT'"; exit 1 ;;
             *)          echo "::error::target must be vm or cloudrun; got '$TARGET'"; exit 1 ;;
           esac

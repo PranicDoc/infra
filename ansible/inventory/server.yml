@@ -1,0 +1,7 @@
+# Servers created by scripts/env/new-env.sh. CI passes ansible_host / ansible_user from the GitHub
+# environment's secrets; there is deliberately no default address.
+all:
+  children:
+    server:
+      hosts:
+        server-vm:
