@@ -36,6 +36,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # ansible-core 2.17 does not run on the runner's own Python (3.14)
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
     - name: Install Ansible
       shell: bash
       env:
