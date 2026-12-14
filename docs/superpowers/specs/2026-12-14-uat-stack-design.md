@@ -1,4 +1,4 @@
-# UAT stack: one compose file for CI end-to-end tests and security testing
+# UAT stack and one-click environments
 
 Status: **proposed, waiting for approval.** No code until this is approved.
 
@@ -8,131 +8,176 @@ Status: **proposed, waiting for approval.** No code until this is approved.
   challenges GitHub runners on production.
 - Security testing for certification needs a target that stays up, behaves like production and holds no
   production data.
+- Setting up another environment should be one form and one click.
 
 ## Goals
 
-One compose file that runs:
+1. One compose file that runs **temporarily** in GitHub Actions and **persistently** on a VPS
+   (first: `app-uat.healingark.in`, Cloudflare DNS only).
+2. An e2e check after a deploy that rolls back to the previous images when it fails.
+3. One workflow that creates a new environment: server, secrets, GitHub environment and first deploy.
 
-1. **Temporarily** inside a GitHub Actions job, for Playwright.
-2. **Persistently** on a small VPS at `app-uat.healingark.in` (Cloudflare DNS only, no proxy).
+Non-goals: load testing, changes to production's compose file, the Cloud Run UAT, monitoring,
+Cloudflare tunnel, creating the VPS itself.
 
-Non-goals: load testing, changes to production's compose file, the Cloud Run UAT (left as it is),
-monitoring (no Prometheus or Grafana), Cloudflare tunnel.
-
-Rule: **no production secret or data**, in either place.
+Rule: **no production secret or data** in any environment built this way.
 
 ## Approaches considered
 
 | | Approach | Trade-off |
 |---|---|---|
-| **A (chosen)** | A standalone `uat/docker-compose.yml` in this repo, a composite action for CI, Ansible for the VPS | Some duplication of the production compose and nginx files, which can drift |
-| B | Production's compose file plus a UAT override | It assumes external databases and carries tunnel and monitoring services; the override would undo much of it |
-| C | Finish the Cloud Run UAT | No pdfWorker there, its GCP project is not set up yet, and it is not a compose stack |
+| **A (chosen)** | A standalone compose file in this repo, a composite action for CI, Ansible for servers | Some duplication of production's compose and nginx files, which can drift |
+| B | Production's compose file plus an override | It assumes external databases and carries tunnel and monitoring services |
+| C | Finish the Cloud Run UAT | No pdfWorker there, GCP project not set up, not a compose stack |
 
 ## The stack
 
 ```
 uat/
-  docker-compose.yml   nginx, ui, cph, pdfworker, creditservice, pgbouncer, redis, postgres, seed, certbot
-  nginx/               common locations + ci.conf (HTTP) + vps.conf (HTTPS)
+  docker-compose.yml   nginx, ui, cph, pdfworker, creditservice, pgbouncer, redis, postgres,
+                       storage, seed, certbot
+  nginx/               common locations + ci.conf (HTTP) + server.conf (HTTPS)
   postgres/init.sql    creates pranic_doc, templates, credit_service
   seed/seed.sql        test accounts and consents
-  .env.example         names only, no values
+  .env.example         names only
+scripts/env/           up.sh, reset.sh, new-env.sh (shared by CI and servers)
 ```
 
-- **Databases:** one Postgres container with three databases. cph and pdfWorker reach `pranic_doc`
-  through PgBouncer and Flyway connects directly, as in production.
-- **Like production:** `SPRING_PROFILES_ACTIVE=prod`, the same nginx routes, the same JVM flags
-  (including `-XX:-UseBASE64Intrinsics`), API docs off, rate limiting on.
-- **Deliberately different:** payments on `noop`; no mail, WhatsApp or Google sign-in (dummy values);
-  feature flags at their defaults (off) unless a UAT Harness key is set; no Cloudflare in front, so test
-  results say nothing about the WAF.
-- **Extra containers** beyond the eight requested: `seed` (runs once) and `certbot` (VPS only).
+- **Databases:** one Postgres with three databases. cph and pdfWorker reach `pranic_doc` through
+  PgBouncer; Flyway connects directly, as in production.
+- **Like production:** `SPRING_PROFILES_ACTIVE=prod`, the same nginx routes and JVM flags (including
+  `-XX:-UseBASE64Intrinsics`), API docs off, rate limiting on.
+- **Deliberately different:** payments on `noop`; no mail, WhatsApp or Google sign-in unless values are
+  given; feature flags off unless a Harness key is given; no Cloudflare in front, so test results say
+  nothing about the WAF.
 
-### Storage bucket
+### Storage: throwaway, not R2
 
-`application.yaml` in both cph and pdfWorker sets `storage.bucket: pranicdoc-pdfs`. The environment
-variable `STORAGE_BUCKET` overrides it in Spring, so **no app code changes**.
+A SeaweedFS container serves the S3 API. Its data is deleted on reset (and with the runner in CI).
+(MinIO stopped publishing its community images.) Version pinned.
 
-- The compose file passes `STORAGE_BUCKET: ${STORAGE_BUCKET:?}` to both, so it refuses to start unset.
-- The R2 token is scoped to `pranicdoc-pdfs-uat` only. If the override were ever lost, writes to the
-  production bucket would be refused rather than succeed.
-- The bucket needs CORS for `https://app-uat.healingark.in` and `http://localhost`.
+- cph and pdfWorker get `STORAGE_BUCKET`, `R2_ENDPOINT` and generated keys. `STORAGE_BUCKET` overrides
+  the `pranicdoc-pdfs` built into both `application.yaml` files, and no production R2 key exists here.
+- **No app code change**, with one catch: the storage library signs download URLs in virtual-host form
+  (`<bucket>.<endpoint>`), and both the browser and cph open them. So that one name must resolve from
+  both: a hosts entry plus a compose network alias in CI; a second DNS-only record and certificate on a
+  server.
+- Security findings about storage apply to SeaweedFS, not to R2.
+
+To verify first: SeaweedFS accepts the library's presigned upload and download URLs.
 
 ### Seed data
 
-A one-shot `seed` service runs `seed.sql` after cph is healthy (Flyway and the baseline role exist by
-then). It is safe to run twice.
+A one-shot `seed` service runs after cph is healthy, and is safe to run twice.
 
 | Account | Role | Fixed UUID | Purpose |
 |---|---|---|---|
-| admin | SUPADM | yes | admin screens; admin-side security tests |
+| admin | SUPADM | yes | admin screens and admin-side security tests |
 | healer A | healer, baseline role | yes, = `E2E_TEST_HEALER_ID` | Playwright |
 | healer B | healer, baseline role | yes | tenant-isolation tests |
 
-It also publishes version 1 of each mandatory consent and records each account's acceptance. Passwords come
-from the environment and are hashed with `pgcrypto` (bcrypt); no hash or password is committed.
+It publishes version 1 of each mandatory consent and records each account's acceptance. Passwords come
+from the environment and are hashed with `pgcrypto`; none is committed.
 
-`E2E_TEST_HEALER_ID` is set to healer A's UUID, overriding the default built into `application.yaml`.
+UAT's nginx returns 404 for `POST /api/v1/bootstrap`, which otherwise creates a super admin without
+sign-in on an empty database.
 
-**Bootstrap endpoint.** `POST /api/v1/bootstrap` creates a super admin without signing in while the healer
-table is empty. UAT's nginx returns 404 for it, so a freshly reset public server cannot be claimed.
+## E2E check, reusable
 
-## Mode 1: GitHub Actions
+`.github/actions/e2e-stack` starts the stack from given image versions, seeds it, runs Playwright against
+`http://localhost`, and removes it. All its secrets are generated for that run.
 
-A composite action, `.github/actions/uat-up`, that a `cph` job uses as a step:
+Used in `cph`:
 
-1. Build `cph` and `cph-ui` from the commit under test.
-2. Pull the released `pdfworker` and `creditservice` images.
-3. Generate every secret for this run (database, JWT, encryption, internal keys, account passwords).
-4. `docker compose up --wait`, then seed.
-5. Playwright runs against `http://localhost`. The runner is destroyed afterwards.
+| When | Target | On failure |
+|---|---|---|
+| Every pull request to `main` from the same repo | stack built from the PR | the check fails |
+| After a **prod** deploy (replaces today's live run) | stack with the deployed version | prod is rolled back |
+| After a deploy to a **non-prod server** | that server's URL | that server is rolled back |
 
-Changes in `cph` (`e2e.yml`):
+`e2e.yml` gets a `stack` mode that sets the URL itself; the `live` mode accepts only the URL of the
+environment being deployed.
 
-- A `stack` mode next to the current `live` mode. `live` keeps its two-URL allow list. `stack` sets the URL
-  itself to `http://localhost`, so no variable can point it somewhere else.
-- `stack` runs on pull requests to `main` from the same repository, and by hand. Fork pull requests get
-  no secrets, so they skip it. Failure mail stays for `live` only.
+**Rollback** runs the existing Ansible deploy with the versions that were live before, read from
+`deployed-versions.yml` before the deploy. Then:
 
-To verify first: Chromium accepts the app's `Secure` cookies on `http://localhost`. If it does not, the CI
-config uses a throwaway self-signed certificate.
+- Only a test failure triggers it, after one retry. A broken runner or a failed install does not.
+- It restores images, **not the database**. Migrations stay applied, so a migration must remain
+  compatible with the previous release.
+- The run ends red and mails the failure, saying whether the rollback worked.
 
-## Mode 2: VPS at app-uat.healingark.in
+The other services pulled into the stack are the versions live in prod. Their private packages need read
+access for `cph`.
 
-- **Size:** 4 GB RAM minimum, 8 GB comfortable. A separate server, with no network link or shared SSH key
-  to production.
-- **Provisioning:** the existing Ansible `base` and `docker` roles, with a new `uat` inventory. Firewall:
-  22, 80, 443 only; SSH by key.
-- **TLS:** Let's Encrypt via `certbot` (HTTP-01), renewed automatically.
-- **Secrets:** generated once, kept in the server's `.env` (mode 600) and in this repo's `uat-vm` GitHub
-  Environment. None copied from production.
-- **Deploy:** `cph`'s Deploy workflow with `target: vm`, `environment: uat`.
-- **Reset:** a script that removes the volumes, starts again and re-seeds, for use between test rounds.
-  The R2 bucket gets an expiry rule.
+To verify first: Chromium accepts the app's `Secure` cookies on `http://localhost`; otherwise CI uses a
+throwaway certificate.
 
-**This must be fixed as part of the work.** Today `target: vm` with `environment: uat` skips the approval
-step and still uses the production server's `VM_HOST` secrets. `deploy-vm.yml` must choose separate
-`UAT_VM_*` secrets and the `uat` inventory for `uat`, and fail if they are missing.
+## One-click environment
+
+**Actions → New environment → Run workflow**, fill in the form, run. It:
+
+1. Connects to the server with the root password, installs a new deploy key, turns password login off.
+2. Provisions it with the existing Ansible roles; firewall 22, 80, 443.
+3. Generates every secret not typed in, and writes the server's `.env` (mode 600).
+4. Creates the GitHub environment, variables and secrets in `infra`, `cph`, `pdfWorker` and
+   `credit-service`, since each repo's Deploy reads its own.
+5. Creates the DNS records (if a Cloudflare token is stored; otherwise prints them), deploys, gets
+   certificates, seeds and checks health.
+
+Running it again for the same name repairs the environment and **keeps** the existing secrets.
+
+| Form field | Required | Blank means |
+|---|---|---|
+| Environment name | yes | |
+| Server IP, root password | yes | |
+| Domain | yes | |
+| Healer and admin test passwords | no | generated, stored as secrets |
+| SMTP host, user, password | no | no mail |
+| Harness key | no | flags off |
+
+`prod` is refused as a name.
+
+### Where the button lives
+
+`infra` is **public**, so its run logs are public, and GitHub does not treat form fields as secrets.
+Masking them works only if every step gets it right. So:
+
+- the script and playbooks stay in `infra`;
+- the workflow with the form sits in a new **private** repo (`PranicDoc/infra-ops`), which calls them.
+
+Inside it, values are read from the event file and masked before any other step, passed to Ansible in a
+file (never on the command line), with `no_log` on every task that touches them. Anyone with write access
+to that repo can still recover them, so keep its membership small.
+
+`new-env.sh` also runs on a laptop with hidden prompts, for a case where nothing should pass through
+GitHub.
+
+### One-time setup (owner)
+
+- [ ] Create the private `infra-ops` repo
+- [ ] A fine-grained token for the four repos (administration, environments, secrets, variables), stored
+      there. The built-in `GITHUB_TOKEN` cannot write secrets.
+- [ ] Optional: a Cloudflare token limited to DNS edits on `healingark.in`
+
+### Deploying to a new environment
+
+`cph`'s Deploy takes the environment name as `environment`. Two safety rules:
+
+- **Today** `target: vm` with `environment: uat` skips approval and uses the production server's
+  secrets. This must be fixed: the deploy stops unless the chosen environment carries a `VM_ENV`
+  variable equal to its own name, so a missing environment can never fall back to production's `VM_*`.
+- `prod` always needs approval.
 
 ## Order of work
 
-1. **infra:** compose stack, seed, composite action, and a workflow here that starts the stack and signs in.
-2. **cph:** `e2e.yml` `stack` mode.
-3. **infra + cph:** VPS provisioning, TLS, deploy path and the approval fix.
+1. **infra:** compose stack, storage, seed, `e2e-stack` action, and a workflow here that proves the stack
+   starts and signs in.
+2. **cph:** `e2e.yml` `stack` mode on pull requests.
+3. **infra:** the `VM_ENV` guard, `new-env.sh`, playbooks; `infra-ops` workflow.
+4. **cph:** post-deploy check with rollback.
 
-## Needed from the owner (not code)
+## Also needed from the owner
 
-- [ ] R2 bucket `pranicdoc-pdfs-uat` and a token limited to it
-- [ ] Read access for the `cph` and `infra` repos on the private `pdfworker` and `creditservice` packages
-- [ ] VPS, and an `A` record for `app-uat.healingark.in` set to DNS only
-- [ ] A `cph` release that includes #229 and #230 before the VPS can run cleanup
+- [ ] A VPS for UAT: 4 GB RAM minimum, 8 GB comfortable, not linked to production
+- [ ] A `cph` release that includes #229 and #230 before a server can run cleanup
 - [ ] Check the VPS provider's rules on security testing before testers start
-
-## Decisions to confirm
-
-1. Run the stack e2e on every pull request to `main` (adds about 10 minutes), or only on demand?
-2. Real R2 UAT bucket in CI too (chosen: matches the requested services), or a MinIO container so CI
-   needs no storage secrets?
-3. Prod deploys currently run e2e against production, which Bot Fight Mode blocks. This design does not
-   change that. Should the stack run replace it?
