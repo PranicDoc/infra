@@ -22,6 +22,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash scripts/env/test-stack-parts.sh
 
+  server-mode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/env/test-server-mode.sh
+
   # The whole app: cph and the UI built from cph main, the other services as last released.
   e2e:
     # Forks get no secrets, so the build could not fetch cph's private dependencies.

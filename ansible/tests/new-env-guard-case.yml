@@ -1,0 +1,42 @@
+- name: Empty app dir
+  ansible.builtin.file:
+    path: "{{ scratch.path }}/guard"
+    state: "{{ item }}"
+    mode: "0755"
+  loop: [absent, directory]
+
+- name: Marker
+  ansible.builtin.copy:
+    content: "{{ case.marker }}\n"
+    dest: "{{ scratch.path }}/guard/.environment"
+    mode: "0644"
+  when: case.marker | length > 0
+
+- name: Compose file
+  ansible.builtin.copy:
+    content: "services: {}\n"
+    dest: "{{ scratch.path }}/guard/docker-compose.yml"
+    mode: "0644"
+  when: case.compose
+
+- name: Run the guard
+  vars:
+    app_dir: "{{ scratch.path }}/guard"
+    env_name: "{{ case.env_name }}"
+    domain: "{{ case.domain }}"
+  block:
+    - name: The playbook's own guard
+      ansible.builtin.include_tasks: ../playbooks/new-env-tasks/guard.yml
+
+    - name: Passed
+      ansible.builtin.set_fact:
+        passed: true
+  rescue:
+    - name: Refused
+      ansible.builtin.set_fact:
+        passed: false
+
+- name: "Expected result for {{ case.name }}"
+  ansible.builtin.assert:
+    that: passed == case.allowed
+    fail_msg: "{{ case.name }}: allowed={{ passed }}, expected {{ case.allowed }}"

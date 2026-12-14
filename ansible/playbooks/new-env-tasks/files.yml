@@ -1,0 +1,59 @@
+# The stack's files and .env in app_dir. Safe to repeat: secrets already in .env are kept
+# (gen-env.sh), addresses and images are set to what was given now. Deploy pins
+# (docker-compose.override.yml) are left alone.
+- name: App directory, marked as this environment
+  ansible.builtin.file:
+    path: "{{ app_dir }}/scripts/env"
+    state: directory
+    mode: "0755"
+
+- name: Environment marker
+  ansible.builtin.copy:
+    content: "{{ env_name }}\n"
+    dest: "{{ app_dir }}/.environment"
+    mode: "0644"
+
+- name: Stack files and scripts
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: "{{ playbook_dir_of_repo }}/uat/", dest: "{{ app_dir }}/" }
+    - { src: "{{ playbook_dir_of_repo }}/scripts/env/", dest: "{{ app_dir }}/scripts/env/" }
+
+- name: Secrets, generated where missing
+  ansible.builtin.command:
+    cmd: bash {{ app_dir }}/scripts/env/gen-env.sh {{ app_dir }}/.env
+  environment: "{{ secrets | default({}) }}"
+  register: gen_env
+  changed_when: "'added ' in gen_env.stdout"
+  no_log: true
+
+- name: Addresses
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.env"
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+  loop: "{{ settings | dict2items }}"
+  vars:
+    settings:
+      BASE_URL: "https://{{ domain }}"
+      STORAGE_ENDPOINT: "https://s3.{{ domain }}"
+      STORAGE_HOST: "s3.{{ domain }}"
+      NGINX_CONF: server
+      NGINX_STORAGE_ALIAS: "s3.{{ domain }}"
+      NGINX_BUCKET_ALIAS: "pranicdoc-uat.s3.{{ domain }}"
+
+- name: Images
+  ansible.builtin.lineinfile:
+    path: "{{ app_dir }}/.env"
+    regexp: "^{{ image_variables[item.key] }}="
+    line: "{{ image_variables[item.key] }}={{ item.value }}"
+  loop: "{{ images | dict2items }}"
+  vars:
+    image_variables:
+      cph: CPH_IMAGE
+      ui: UI_IMAGE
+      pdfworker: PDFWORKER_IMAGE
+      creditservice: CREDITSERVICE_IMAGE

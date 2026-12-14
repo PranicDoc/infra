@@ -28,6 +28,9 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/locations.conf:/etc/nginx/uat/locations.conf:ro
       - ./nginx/${NGINX_CONF:-ci}.conf:/etc/nginx/uat/site.conf:ro
+      # Used by server.conf only.
+      - certs:/etc/letsencrypt:ro
+      - acme:/var/www/certbot:ro
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
@@ -245,6 +248,16 @@ services:
     volumes:
       - ./seed/seed.sql:/seed.sql:ro
 
+  # Certificates for a server environment; run by scripts/env/cert.sh.
+  certbot:
+    image: certbot/certbot:v5.11.0
+    profiles: [tools]
+    volumes:
+      - certs:/etc/letsencrypt
+      - acme:/var/www/certbot
+
 volumes:
   postgres_data:
   storage_data:
+  certs:
+  acme:

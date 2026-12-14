@@ -12,9 +12,9 @@ name: Ansible — prod VM
 on:
   push:
     branches: [main]
-    paths: ["ansible/**", ".github/workflows/ansible.yml"]
+    paths: ["ansible/**", "uat/**", "scripts/env/**", ".github/workflows/ansible.yml"]
   pull_request:
-    paths: ["ansible/**", ".github/actions/ansible-vm/**", ".github/workflows/ansible.yml"]
+    paths: ["ansible/**", "uat/**", "scripts/env/**", ".github/actions/ansible-vm/**", ".github/workflows/ansible.yml"]
   workflow_dispatch:
     inputs:
       check_only:
@@ -44,14 +44,16 @@ jobs:
           python-version: "3.12"
       - run: pip install ansible-core==2.17.* ansible-lint==24.*
       - run: ansible-galaxy collection install -r requirements.yml
-      - run: ansible-playbook playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml --syntax-check
-      - run: ansible-lint playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml tests/deploy-override.yml tests/deploy-env.yml tests/deploy-environment.yml
+      - run: ansible-playbook playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml --syntax-check
+      - run: ansible-lint playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml tests/deploy-override.yml tests/deploy-env.yml tests/deploy-environment.yml tests/new-env.yml
       - name: Deploy pinning tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-override.yml
       - name: Deploy env var tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-env.yml
       - name: Deploy target tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-environment.yml
+      - name: New environment tests (localhost)
+        run: ansible-playbook -i localhost, tests/new-env.yml
 
   approval:
     needs: lint
