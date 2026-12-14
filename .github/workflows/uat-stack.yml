@@ -1,0 +1,17 @@
+# The throwaway UAT stack (uat/): proves it starts and behaves.
+name: UAT stack
+
+on:
+  pull_request:
+    paths: ["uat/**", "scripts/env/**", ".github/actions/e2e-stack/**", ".github/workflows/uat-stack.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/env/test-storage.sh
