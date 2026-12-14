@@ -23,3 +23,4 @@ jobs:
       - run: bash scripts/release/test-deploy-target.sh
       - run: bash scripts/release/test-parse-env-vars.sh
       - run: bash scripts/env/test-gen-env.sh
+      - run: bash scripts/env/test-new-env.sh
