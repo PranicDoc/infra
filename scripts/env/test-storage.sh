@@ -27,14 +27,14 @@ status() { curl -s -o /tmp/body -w '%{http_code}' "$1"; }
 head -c 100000 /dev/urandom > /tmp/sent
 
 aws configure set default.s3.addressing_style path
-if aws --endpoint-url http://s3.test:8333 s3 cp /tmp/sent "s3://$STORAGE_BUCKET/a/report.pdf" >/dev/null; then
+if aws --endpoint-url http://s3.test:8333 s3 cp /tmp/sent "s3://$BUCKET/a/report.pdf" >/dev/null; then
   ok "path-style upload"
 else
   bad "path-style upload"
 fi
 
 aws configure set default.s3.addressing_style virtual
-url="$(aws --endpoint-url http://s3.test:8333 s3 presign "s3://$STORAGE_BUCKET/a/report.pdf" --expires-in 300)"
+url="$(aws --endpoint-url http://s3.test:8333 s3 presign "s3://$BUCKET/a/report.pdf" --expires-in 300)"
 case "$url" in http://pranicdoc-uat.s3.test:8333/*X-Amz-Signature=*) ok "link is virtual-host and signed" ;; *) bad "unexpected link: ${url%%\?*}" ;; esac
 code="$(status "$url")"
 if [ "$code" = 200 ] && cmp -s /tmp/body /tmp/sent; then ok "presigned download returns the same bytes"; else bad "presigned download: HTTP $code"; fi
@@ -45,7 +45,7 @@ code="$(status "${url%?}$other")"
 
 code="$(status "http://pranicdoc-uat.s3.test:8333/a/report.pdf")"
 [ "$code" = 403 ] && ok "anonymous download is refused (virtual host)" || bad "anonymous virtual-host download: HTTP $code"
-code="$(status "http://s3.test:8333/$STORAGE_BUCKET/a/report.pdf")"
+code="$(status "http://s3.test:8333/$BUCKET/a/report.pdf")"
 [ "$code" = 403 ] && ok "anonymous download is refused (path)" || bad "anonymous path download: HTTP $code"
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
