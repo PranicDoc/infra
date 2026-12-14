@@ -1,0 +1,34 @@
+- name: Marker file
+  ansible.builtin.copy:
+    content: "{{ case.marker }}\n"
+    dest: "{{ scratch.path }}/.environment"
+    mode: "0644"
+  when: case.marker | length > 0
+
+- name: No marker file
+  ansible.builtin.file:
+    path: "{{ scratch.path }}/.environment"
+    state: absent
+  when: case.marker | length == 0
+
+- name: Run the check
+  vars:
+    app_dir: "{{ scratch.path }}"
+    target_group: "{{ case.group }}"
+    env_name: "{{ case.env_name }}"
+  block:
+    - name: The deploy's own check
+      ansible.builtin.include_tasks: ../playbooks/deploy-tasks/check-environment.yml
+
+    - name: Passed
+      ansible.builtin.set_fact:
+        passed: true
+  rescue:
+    - name: Refused
+      ansible.builtin.set_fact:
+        passed: false
+
+- name: "Expected result for {{ case.name }}"
+  ansible.builtin.assert:
+    that: passed == case.allowed
+    fail_msg: "{{ case.name }}: allowed={{ passed }}, expected {{ case.allowed }}"

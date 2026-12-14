@@ -1,0 +1,28 @@
+# A server deploy must reach the server that belongs to the environment, even if its VM_HOST_<NAME>
+# secret points at prod or at another environment's machine.
+# Run: ansible-playbook -i localhost, tests/deploy-environment.yml
+- name: Server marker check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Scratch app dir
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Cases
+      ansible.builtin.include_tasks: deploy-environment-case.yml
+      loop:
+        - { name: "a server with its own marker", group: server, env_name: uat, marker: uat, allowed: true }
+        - { name: "a server with another marker", group: server, env_name: uat, marker: qa, allowed: false }
+        - { name: "a server with no marker (prod's VM)", group: server, env_name: uat, marker: "", allowed: false }
+        - { name: "prod", group: prod, env_name: prod, marker: "", allowed: true }
+        - { name: "a local run without env_name", group: prod, env_name: "", marker: "", allowed: true }
+      loop_control:
+        loop_var: case
+
+    - name: Remove the scratch dir
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent

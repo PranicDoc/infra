@@ -8,6 +8,9 @@ inputs:
   playbook:
     description: Playbook file in ansible/playbooks/ (deploy.yml, provision.yml)
     required: true
+  inventory:
+    description: Inventory in ansible/inventory/ — prod (the prod VM) or server (a server environment)
+    default: prod
   extra_vars:
     description: JSON object of extra vars, e.g. {"services":["cph"]}
     default: "{}"
@@ -81,10 +84,11 @@ runs:
         USER_NAME: ${{ inputs.user }}
         EXTRA: ${{ inputs.extra_vars }}
         CHECK: ${{ inputs.check }}
+        INVENTORY: ${{ inputs.inventory }}
       run: |
         flags=()
         if [ "$CHECK" = "true" ]; then flags+=(--check --diff); fi
-        ansible-playbook "playbooks/${{ inputs.playbook }}" "${flags[@]}" \
+        ansible-playbook "playbooks/${{ inputs.playbook }}" -i "inventory/$INVENTORY.yml" "${flags[@]}" \
           -e ansible_host="$HOST" -e ansible_user="$USER_NAME" \
           -e "@$RUNNER_TEMP/ansible-creds.json" \
           -e "$EXTRA"

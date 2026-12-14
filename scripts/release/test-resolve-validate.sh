@@ -23,7 +23,11 @@ check ok   v1.4.0  cloudrun uat
 check fail bad     vm       prod "tag must be vX.Y.Z"
 check fail main    vm       prod "tag must be vX.Y.Z"
 check fail v1.4    vm       prod "tag must be vX.Y.Z"
-check fail ""      vm       uat  "vm requires prod"
+check ok   ""      vm       uat
+check ok   v1.4.0  vm       qa2
+check fail ""      vm       Prod "vm needs an environment name"
+check fail ""      vm       qa-2 "vm needs an environment name"
+check fail ""      vm       ""   "vm needs an environment name"
 check fail ""      cloudrun prod "cloudrun requires uat"
 check fail ""      k8s      prod "target must be vm or cloudrun"
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -1,0 +1,15 @@
+app_dir: /opt/pranicdoc
+docker_allow_restart: false
+
+# Unlike prod, the compose file on a server environment comes from this repo (uat/).
+compose_managed: true
+
+image_prune_weekday: "0"
+image_prune_hour: "3"
+
+# Image repository of each compose service deploy.yml may ship; same as prod.
+service_images:
+  cph: ghcr.io/pranicdoc/cph
+  ui: ghcr.io/pranicdoc/cph-ui
+  pdfworker: ghcr.io/pranicdoc/pdfworker
+  creditservice: ghcr.io/pranicdoc/creditservice
