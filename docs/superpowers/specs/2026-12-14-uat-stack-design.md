@@ -1,6 +1,6 @@
 # UAT stack and one-click environments
 
-Status: **proposed, waiting for approval.** No code until this is approved.
+Status: **approved 2026-12-14.** Plan: `../plans/2026-12-14-uat-stack.md`.
 
 ## Why
 
@@ -14,7 +14,7 @@ Status: **proposed, waiting for approval.** No code until this is approved.
 
 1. One compose file that runs **temporarily** in GitHub Actions and **persistently** on a VPS
    (first: `app-uat.healingark.in`, Cloudflare DNS only).
-2. An e2e check after a deploy that rolls back to the previous images when it fails.
+2. An e2e gate before a prod deploy, and a check after a server deploy that rolls back when it fails.
 3. One workflow that creates a new environment: server, secrets, GitHub environment and first deploy.
 
 Non-goals: load testing, changes to production's compose file, the Cloud Run UAT, monitoring,
@@ -60,8 +60,8 @@ A SeaweedFS container serves the S3 API. Its data is deleted on reset (and with 
   the `pranicdoc-pdfs` built into both `application.yaml` files, and no production R2 key exists here.
 - **No app code change**, with one catch: the storage library signs download URLs in virtual-host form
   (`<bucket>.<endpoint>`), and both the browser and cph open them. So that one name must resolve from
-  both: a hosts entry plus a compose network alias in CI; a second DNS-only record and certificate on a
-  server.
+  both: a hosts entry plus a compose network alias in CI; two more DNS-only records and a certificate
+  covering all three names on a server.
 - Security findings about storage apply to SeaweedFS, not to R2.
 
 To verify first: SeaweedFS accepts the library's presigned upload and download URLs.
@@ -92,13 +92,13 @@ Used in `cph`:
 | When | Target | On failure |
 |---|---|---|
 | Every pull request to `main` from the same repo | stack built from the PR | the check fails |
-| After a **prod** deploy (replaces today's live run) | stack with the deployed version | prod is rolled back |
+| **Before** a prod deploy (replaces today's live run) | stack with the versions about to ship | prod is not touched |
 | After a deploy to a **non-prod server** | that server's URL | that server is rolled back |
 
 `e2e.yml` gets a `stack` mode that sets the URL itself; the `live` mode accepts only the URL of the
 environment being deployed.
 
-**Rollback** runs the existing Ansible deploy with the versions that were live before, read from
+**Rollback** (servers other than prod) runs the existing Ansible deploy with the versions that were live before, read from
 `deployed-versions.yml` before the deploy. Then:
 
 - Only a test failure triggers it, after one retry. A broken runner or a failed install does not.
@@ -174,7 +174,7 @@ GitHub.
    starts and signs in.
 2. **cph:** `e2e.yml` `stack` mode on pull requests.
 3. **infra:** the `VM_ENV` guard, `new-env.sh`, playbooks; `infra-ops` workflow.
-4. **cph:** post-deploy check with rollback.
+4. **cph:** gate before prod; post-deploy check with rollback on servers.
 
 ## Also needed from the owner
 
