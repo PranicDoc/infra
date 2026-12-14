@@ -1,0 +1,54 @@
+# Throwaway copy of the app for end-to-end and security testing (docs/superpowers/specs/
+# 2026-12-14-uat-stack-design.md). No production secret or data belongs here.
+name: uat
+
+services:
+  # S3-compatible storage in place of R2. Download links are signed as <bucket>.<endpoint>, so that
+  # name must reach this container from the browser and from cph.
+  storage:
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sed -e "s/__ACCESS_KEY__/$$ACCESS_KEY/" -e "s/__SECRET_KEY__/$$SECRET_KEY/" /s3.json.tpl > /tmp/s3.json
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -s3.domainName="$$DOMAIN"
+    environment:
+      ACCESS_KEY: ${STORAGE_ACCESS_KEY:?}
+      SECRET_KEY: ${STORAGE_SECRET_KEY:?}
+      DOMAIN: ${STORAGE_HOST:?}
+    volumes:
+      - ./storage/s3.json.tpl:/s3.json.tpl:ro
+      - storage_data:/data
+    ports:
+      - "127.0.0.1:${STORAGE_BIND:-8333}:8333"
+    networks:
+      default:
+        aliases:
+          - ${CI_STORAGE_ALIAS:-storage-a}
+          - ${CI_BUCKET_ALIAS:-storage-b}
+    restart: unless-stopped
+    mem_limit: 256m
+
+  # Creates the bucket; safe to run again.
+  storage-init:
+    image: amazon/aws-cli:2.43.7
+    profiles: [tools]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          aws --endpoint-url http://storage:8333 s3api head-bucket --bucket "$$BUCKET" 2>/dev/null && exit 0
+          aws --endpoint-url http://storage:8333 s3api create-bucket --bucket "$$BUCKET" >/dev/null 2>&1 && exit 0
+          sleep 2
+        done
+        echo "storage did not accept the bucket $$BUCKET" >&2
+        exit 1
+    environment:
+      AWS_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY:?}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY:?}
+      AWS_DEFAULT_REGION: auto
+      BUCKET: ${STORAGE_BUCKET:?}
+    depends_on: [storage]
+
+volumes:
+  storage_data:
