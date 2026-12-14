@@ -23,9 +23,10 @@
 
 - name: The machine is new, or already this environment
   ansible.builtin.assert:
-    that: >-
-      (guard_marker.content | b64decode | trim) == env_name if guard_stat.results[0].stat.exists
-      else not (guard_stat.results[1].stat.exists or guard_stat.results[2].stat.exists)
+    # A marker must name this environment; without one there must be no installation.
+    that:
+      - not guard_stat.results[0].stat.exists or (guard_marker.content | default('') | b64decode | trim) == env_name
+      - guard_stat.results[0].stat.exists or not (guard_stat.results[1].stat.exists or guard_stat.results[2].stat.exists)
     fail_msg: >-
       {{ app_dir }} already holds another installation (prod, or another environment).
       Nothing was changed; check the server address.
