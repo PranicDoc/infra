@@ -65,7 +65,7 @@ on:
         default: ""
     outputs:
       pins:
-        description: With read_only, JSON {service: image ref} of what the VM runs
+        description: "With read_only, JSON {service: image ref} of what the VM runs"
         value: ${{ jobs.deploy.outputs.pins }}
     secrets:
       VM_HOST:
