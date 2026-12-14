@@ -84,6 +84,18 @@ bash scripts/env/smoke.sh my.env http://localhost
 bash scripts/env/reset.sh my.env        # wipe the data and start again
 ```
 
+### A server environment
+`scripts/env/new-env.sh` turns a fresh Ubuntu server (4 GB or more) into one, or repairs it: deploy key,
+`VM_*_<ENV>` and `E2E_*_<ENV>` values in the repos, DNS records, `ansible/playbooks/new-env.yml`.
+Its inputs are listed at the top of the script; in a terminal it asks for the required ones.
+
+```bash
+bash scripts/env/new-env.sh --dry-run
+```
+
+It needs `jq`, `gh`, `ssh`, Ansible 2.17 (and `sshpass` for a root password), so run it on Linux, macOS or
+WSL, or from the form in `PranicDoc/infra-ops`.
+
 ## Releasing and deploying
 Every app repo (cph, pdfWorker, credit-service) has the same three workflows; the logic lives here.
 
