@@ -2,7 +2,187 @@
 # 2026-12-14-uat-stack-design.md). No production secret or data belongs here.
 name: uat
 
+x-java: &java
+  SPRING_PROFILES_ACTIVE: prod
+  # As in production (Java4Shell flag included).
+  JAVA_TOOL_OPTIONS: >-
+    -XX:+UseContainerSupport
+    -XX:InitialRAMPercentage=25.0
+    -XX:MaxRAMPercentage=75.0
+    -XX:+UseG1GC
+    -Dfile.encoding=UTF-8
+    -XX:-UseBASE64Intrinsics
+  JDK_JAVA_OPTIONS: -XX:-UseBASE64Intrinsics
+
+x-storage-client: &storage-client
+  R2_ENDPOINT: ${STORAGE_ENDPOINT:?}
+  R2_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?}
+  R2_SECRET_KEY: ${STORAGE_SECRET_KEY:?}
+  # Overrides the production bucket name built into cph and pdfWorker.
+  STORAGE_BUCKET: ${STORAGE_BUCKET:?}
+
 services:
+  nginx:
+    image: nginx:1.30.9-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/locations.conf:/etc/nginx/uat/locations.conf:ro
+      - ./nginx/${NGINX_CONF:-ci}.conf:/etc/nginx/uat/site.conf:ro
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    depends_on: [ui, cph, pdfworker, creditservice]
+    networks:
+      default:
+        aliases:
+          - ${NGINX_STORAGE_ALIAS:-nginx-a}
+          - ${NGINX_BUCKET_ALIAS:-nginx-b}
+    restart: unless-stopped
+    mem_limit: 128m
+
+  cph:
+    image: ${CPH_IMAGE:?}
+    depends_on:
+      pgbouncer: {condition: service_started}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+    environment:
+      <<: [*java, *storage-client]
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      DB_HOST: postgres
+      DB_USERNAME: uat
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGBOUNCER_HOST: pgbouncer
+      PGBOUNCER_PORT: 6432
+      SPRING_DATA_REDIS_HOST: redis
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "true"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?}
+      CREDIT_API_KEY: ${CREDIT_API_KEY:?}
+      APP_BASE_URL: ${BASE_URL:?}
+      APP_FEEDBACK_URL: ${BASE_URL}/feedback
+      APP_INVITE_URL: ${BASE_URL}/accept-invite
+      E2E_TEST_HEALER_ID: ${E2E_TEST_HEALER_ID:?}
+      # No mail, Google sign-in or WhatsApp unless values are given.
+      GOOGLE_CLIENT_ID: unused
+      GOOGLE_CLIENT_SECRET: unused
+      MAIL_HOST: ${MAIL_HOST:-localhost}
+      MAIL_USERNAME: ${MAIL_USERNAME:-unused}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-unused}
+      MANAGEMENT_HEALTH_MAIL_ENABLED: "false"
+      HARNESS_FME_SDK_KEY: ${HARNESS_FME_SDK_KEY:-}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9918/cph/actuator/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 180s
+    restart: unless-stopped
+    mem_limit: 1g
+
+  pdfworker:
+    image: ${PDFWORKER_IMAGE:?}
+    depends_on:
+      # cph owns the pranic_doc tables pdfWorker validates at startup.
+      cph: {condition: service_healthy}
+    environment:
+      <<: [*java, *storage-client]
+      DB_USERNAME: uat
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGBOUNCER_HOST: pgbouncer
+      PGBOUNCER_PORT: 6432
+      TEMPLATE_DB_HOST: postgres
+      TEMPLATE_DB_USERNAME: uat
+      TEMPLATE_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?}
+      CPH_INTERNAL_URL: http://cph:9918/cph
+      CORS_ORIGINS: ${BASE_URL:?}
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 180s
+    restart: unless-stopped
+    mem_limit: 768m
+
+  creditservice:
+    image: ${CREDITSERVICE_IMAGE:?}
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      <<: *java
+      CREDIT_DB_HOST: postgres
+      CREDIT_DB_USERNAME: uat
+      CREDIT_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      SERVICE_API_KEY: ${CREDIT_API_KEY:?}
+      # Takes no money.
+      PAYMENT_GATEWAY: noop
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9112/credits/actuator/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 120s
+    restart: unless-stopped
+    mem_limit: 512m
+
+  ui:
+    image: ${UI_IMAGE:?}
+    healthcheck:
+      # 127.0.0.1: the ui container listens on IPv4 only.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 128m
+
+  # One server, three databases, as named by the apps.
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: uat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server that runs init.sql listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "uat", "-d", "credit_service"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 512m
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.25.2-p0
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DB_HOST: postgres
+      DB_USER: uat
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_NAME: pranic_doc
+      LISTEN_PORT: 6432
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 100
+      DEFAULT_POOL_SIZE: 10
+      AUTH_TYPE: scram-sha-256
+    restart: unless-stopped
+    mem_limit: 128m
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+
   # S3-compatible storage in place of R2. Download links are signed as <bucket>.<endpoint>, so that
   # name must reach this container from the browser and from cph.
   storage:
@@ -51,4 +231,5 @@ services:
     depends_on: [storage]
 
 volumes:
+  postgres_data:
   storage_data:
