@@ -46,6 +46,45 @@
           - parsed.services.cph.image == 'ghcr.io/pranicdoc/cph:v1.0.0'
           - parsed.services.ui.image == 'ghcr.io/pranicdoc/cph-ui:v1.0.0'
 
+    # ── given images (rollback) ────────────────────────────────────────
+    - name: Deploy the given image of cph only
+      ansible.builtin.include_tasks: ../playbooks/deploy-tasks/new-pins.yml
+      vars:
+        deployed_versions: {cph: "ghcr.io/pranicdoc/cph:v2.0.0", ui: "ghcr.io/pranicdoc/cph-ui:v2.0.0"}
+        services: [cph]
+        version: ""
+        service_images: {cph: ghcr.io/pranicdoc/cph, ui: ghcr.io/pranicdoc/cph-ui}
+        pins_override: {cph: "ghcr.io/pranicdoc/cph@sha256:old", ui: "ghcr.io/pranicdoc/cph-ui@sha256:ignored"}
+
+    - name: "Given images: only the deployed service moves"
+      ansible.builtin.assert:
+        that:
+          - new_pins.cph == 'ghcr.io/pranicdoc/cph@sha256:old'
+          - new_pins.ui == 'ghcr.io/pranicdoc/cph-ui:v2.0.0'
+
+    - name: A service with no given image and no version
+      block:
+        - name: New pins without an image for ui
+          ansible.builtin.include_tasks: ../playbooks/deploy-tasks/new-pins.yml
+          vars:
+            deployed_versions: {}
+            services: [cph, ui]
+            version: ""
+            service_images: {cph: ghcr.io/pranicdoc/cph, ui: ghcr.io/pranicdoc/cph-ui}
+            pins_override: {cph: "ghcr.io/pranicdoc/cph@sha256:old"}
+
+        - name: Passed
+          ansible.builtin.set_fact:
+            refused_missing: false
+      rescue:
+        - name: Refused
+          ansible.builtin.set_fact:
+            refused_missing: "{{ 'ui' in ansible_failed_result.msg }}"
+
+    - name: "Given images: a missing one is refused by name"
+      ansible.builtin.assert:
+        that: refused_missing | bool
+
     # ── rollback without previous pin ──────────────────────────────────
     - name: Rollback refs with no pins yet
       ansible.builtin.include_tasks: ../playbooks/deploy-tasks/rollback-refs.yml

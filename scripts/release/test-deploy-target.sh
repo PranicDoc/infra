@@ -26,7 +26,7 @@ eq "a GitHub environment only when its flag says so, never for prod" \
   "$(yq "$WF" 'd["jobs"]["deploy"]["environment"]')" \
   "\${{ inputs.environment != 'prod' && vars[format('VM_USE_ENVIRONMENT_{0}', inputs.environment)] == 'true' && inputs.environment || '' }}"
 eq "approval is for prod" \
-  "$(yq "$WF" 'd["jobs"]["approval"]["if"]')" "inputs.environment == 'prod'"
+  "$(yq "$WF" 'd["jobs"]["approval"]["if"]')" "inputs.environment == 'prod' && !inputs.read_only"
 
 with_() { yq "$WF" "[s for s in d['jobs']['deploy']['steps'] if 'ansible-vm' in s.get('uses', '')][0]['with']['$1']"; }
 for k in host:VM_HOST user:VM_USER ssh_key:VM_SSH_KEY; do
