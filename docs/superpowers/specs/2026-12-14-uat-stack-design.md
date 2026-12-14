@@ -1,6 +1,7 @@
 # UAT stack and one-click environments
 
-Status: **approved 2026-12-14.** Plan: `../plans/2026-12-14-uat-stack.md`.
+Status: **approved 2026-12-14**, revised the same day: the organisation is on GitHub Free, so GitHub
+environments are optional (checkbox) and environment values are repository secrets by default. Plan: `../plans/2026-12-14-uat-stack.md`.
 
 ## Why
 
@@ -15,7 +16,7 @@ Status: **approved 2026-12-14.** Plan: `../plans/2026-12-14-uat-stack.md`.
 1. One compose file that runs **temporarily** in GitHub Actions and **persistently** on a VPS
    (first: `app-uat.healingark.in`, Cloudflare DNS only).
 2. An e2e gate before a prod deploy, and a check after a server deploy that rolls back when it fails.
-3. One workflow that creates a new environment: server, secrets, GitHub environment and first deploy.
+3. One workflow that creates a new environment: server, secrets, GitHub values and first deploy.
 
 Non-goals: load testing, changes to production's compose file, the Cloud Run UAT, monitoring,
 Cloudflare tunnel, creating the VPS itself.
@@ -96,7 +97,8 @@ Used in `cph`:
 | After a deploy to a **non-prod server** | that server's URL | that server is rolled back |
 
 `e2e.yml` gets a `stack` mode that sets the URL itself; the `live` mode accepts only the URL of the
-environment being deployed.
+environment being deployed (`E2E_BASE_URL_<ENV>`, with `E2E_USERNAME_<ENV>` and `E2E_PASSWORD_<ENV>`;
+prod keeps the unsuffixed names).
 
 **Rollback** (servers other than prod) runs the existing Ansible deploy with the versions that were live before, read from
 `deployed-versions.yml` before the deploy. Then:
@@ -119,7 +121,7 @@ throwaway certificate.
 1. Connects to the server with the root password, installs a new deploy key, turns password login off.
 2. Provisions it with the existing Ansible roles; firewall 22, 80, 443.
 3. Generates every secret not typed in, and writes the server's `.env` (mode 600).
-4. Creates the GitHub environment, variables and secrets in `infra`, `cph`, `pdfWorker` and
+4. Writes the secrets and variables, named with an `_<ENV>` suffix, into `infra`, `cph`, `pdfWorker` and
    `credit-service`, since each repo's Deploy reads its own.
 5. Creates the DNS records (if a Cloudflare token is stored; otherwise prints them), deploys, gets
    certificates, seeds and checks health.
@@ -134,8 +136,10 @@ Running it again for the same name repairs the environment and **keeps** the exi
 | Healer and admin test passwords | no | generated, stored as secrets |
 | SMTP host, user, password | no | no mail |
 | Harness key | no | flags off |
+| Use a GitHub environment (checkbox) | no | off: the values are repository secrets |
 
-`prod` is refused as a name.
+`prod` is refused as a name. Names are lower-case letters and digits, because they become part of secret
+names.
 
 ### Where the button lives
 
@@ -155,25 +159,31 @@ GitHub.
 ### One-time setup (owner)
 
 - [ ] Create the private `infra-ops` repo
-- [ ] A fine-grained token for the four repos (administration, environments, secrets, variables), stored
-      there. The built-in `GITHUB_TOKEN` cannot write secrets.
+- [ ] A fine-grained token for the four repos (secrets, variables; also administration and environments
+      only if the checkbox will be used), stored there. The built-in `GITHUB_TOKEN` cannot write secrets.
 - [ ] Optional: a Cloudflare token limited to DNS edits on `healingark.in`
 
 ### Deploying to a new environment
 
-`cph`'s Deploy takes the environment name as `environment`. Two safety rules:
+`cph`'s Deploy takes the environment name as `environment`.
 
-- **Today** `target: vm` with `environment: uat` skips approval and uses the production server's
-  secrets. This must be fixed: the deploy stops unless the chosen environment carries a `VM_ENV`
-  variable equal to its own name, so a missing environment can never fall back to production's `VM_*`.
-- `prod` always needs approval.
+- **`prod` is unchanged:** repository `VM_HOST`, `VM_USER`, `VM_SSH_KEY` or `VM_PASSWORD`, and it always
+  needs approval.
+- **Any other name** uses `VM_HOST_<ENV>`, `VM_USER_<ENV>`, `VM_SSH_KEY_<ENV>` and nothing else. A missing
+  one is empty, so the deploy stops; it can never fall back to prod's. The playbook also checks that the
+  machine's `/opt/pranicdoc/.environment` carries that name.
+- **Checkbox on:** the same names are written to a GitHub environment and the repository variable
+  `VM_USE_ENVIRONMENT_<ENV>=true` makes the deploy job use it. In a private repository this needs a paid
+  GitHub plan.
+- Today `resolve-release` allows the VM only for `prod`; it is opened to other names together with the
+  rule above.
 
 ## Order of work
 
 1. **infra:** compose stack, storage, seed, `e2e-stack` action, and a workflow here that proves the stack
    starts and signs in.
 2. **cph:** `e2e.yml` `stack` mode on pull requests.
-3. **infra:** the `VM_ENV` guard, `new-env.sh`, playbooks; `infra-ops` workflow.
+3. **infra:** per-environment deploy secrets, `new-env.sh`, playbooks; `infra-ops` workflow.
 4. **cph:** gate before prod; post-deploy check with rollback on servers.
 
 ## Also needed from the owner
