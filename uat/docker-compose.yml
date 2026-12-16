@@ -126,8 +126,9 @@ services:
       CREDIT_DB_USERNAME: uat
       CREDIT_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       SERVICE_API_KEY: ${CREDIT_API_KEY:?}
-      # Takes no money.
+      # Takes no money. The prod profile refuses the no-op gateway unless it is allowed here.
       PAYMENT_GATEWAY: noop
+      ALLOW_NOOP_PAYMENT_GATEWAY: "true"
       MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9112/credits/actuator/health"]
