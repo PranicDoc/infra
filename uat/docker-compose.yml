@@ -58,6 +58,7 @@ services:
       PGBOUNCER_HOST: pgbouncer
       PGBOUNCER_PORT: 6432
       SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       MANAGEMENT_HEALTH_REDIS_ENABLED: "true"
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
@@ -186,6 +187,16 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    # A password, so nothing else on the network can read or change sessions and rate limits. Set in
+    # a config file, not on the command line, so it does not show in the process list.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
     restart: unless-stopped
     mem_limit: 128m
 

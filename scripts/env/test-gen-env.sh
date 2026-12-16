@@ -17,7 +17,7 @@ value() { sed -n "s/^$2='\(.*\)'$/\1/p" "$1"; }
 E="$T/new.env"
 out="$(bash "$GEN" "$E" 2>&1)" || bad "gen-env.sh failed: $out"
 missing=""
-for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY CREDIT_API_KEY STORAGE_ACCESS_KEY \
+for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET REDIS_PASSWORD ENCRYPTION_KEY INTERNAL_API_KEY CREDIT_API_KEY STORAGE_ACCESS_KEY \
   STORAGE_SECRET_KEY STORAGE_BUCKET ADMIN_PASSWORD HEALER_A_PASSWORD HEALER_B_PASSWORD E2E_TEST_HEALER_ID; do
   [ -n "$(value "$E" "$k" 2>/dev/null)" ] || missing="$missing $k"
 done
@@ -30,7 +30,7 @@ done
 [ "$(value "$E" E2E_TEST_HEALER_ID)" = 00000000-0000-7000-8000-0000000000b1 ] && ok "test healer is healer A" || bad "wrong E2E_TEST_HEALER_ID"
 [ "$(stat -c %a "$E")" = 600 ] && ok "mode 600" || bad "mode $(stat -c %a "$E")"
 leaked=""
-for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY STORAGE_SECRET_KEY ADMIN_PASSWORD; do
+for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET REDIS_PASSWORD ENCRYPTION_KEY INTERNAL_API_KEY STORAGE_SECRET_KEY ADMIN_PASSWORD; do
   v="$(value "$E" "$k")"; [ -n "$v" ] && case "$out" in *"$v"*) leaked="$leaked $k" ;; esac
 done
 [ -z "$leaked" ] && ok "output holds no value" || bad "output holds:$leaked"

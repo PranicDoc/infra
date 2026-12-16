@@ -54,6 +54,9 @@ that touches the VM is Ansible (`.github/actions/ansible-vm`), so the tooling is
 logins; `harden_ssh` allows SSH keys only and no root login (the play refuses while it connects as root or
 with a password); `harden_cloudflare_only` lets ports 80/443 answer Cloudflare's addresses only, in Docker's
 `DOCKER-USER` chain as well as `INPUT`, reloaded at boot and refreshed weekly. Turn on one at a time, dry run first.
+With it on, the same lists are written to `/var/lib/cloudflare-only/nginx/realip.conf`; mount that folder into the
+nginx container and add `include /etc/nginx/cloudflare/*.conf;` to its `http` block, so nginx passes on visitors'
+addresses (`CF-Connecting-IP`) instead of Cloudflare's, which per-address rate limits rely on.
 
 ## First run of an environment
 1. **Cloud Shell** (console.cloud.google.com → **>_**): run
