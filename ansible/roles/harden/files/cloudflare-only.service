@@ -1,0 +1,13 @@
+[Unit]
+Description=Web ports answer Cloudflare only (roles/harden)
+Wants=network-online.target
+After=network-online.target docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/cloudflare-only
+
+[Install]
+WantedBy=multi-user.target docker.service

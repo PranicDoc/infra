@@ -17,18 +17,20 @@ value() { sed -n "s/^$2='\(.*\)'$/\1/p" "$1"; }
 E="$T/new.env"
 out="$(bash "$GEN" "$E" 2>&1)" || bad "gen-env.sh failed: $out"
 missing=""
-for k in POSTGRES_PASSWORD JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY CREDIT_API_KEY STORAGE_ACCESS_KEY \
+for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY CREDIT_API_KEY STORAGE_ACCESS_KEY \
   STORAGE_SECRET_KEY STORAGE_BUCKET ADMIN_PASSWORD HEALER_A_PASSWORD HEALER_B_PASSWORD E2E_TEST_HEALER_ID; do
   [ -n "$(value "$E" "$k" 2>/dev/null)" ] || missing="$missing $k"
 done
 [ -z "$missing" ] && ok "every key is written" || bad "missing:$missing"
 [ "$(value "$E" JWT_SECRET | base64 -d | wc -c)" = 64 ] && ok "JWT_SECRET is 64 bytes" || bad "JWT_SECRET is not 64 bytes"
+[ "$(value "$E" TEMPLATE_JWT_SECRET | base64 -d | wc -c)" = 64 ] && ok "TEMPLATE_JWT_SECRET is 64 bytes" || bad "TEMPLATE_JWT_SECRET is not 64 bytes"
+[ "$(value "$E" TEMPLATE_JWT_SECRET)" != "$(value "$E" JWT_SECRET)" ] && ok "pdfWorker's key differs from cph's" || bad "TEMPLATE_JWT_SECRET equals JWT_SECRET"
 [ "$(value "$E" ENCRYPTION_KEY | base64 -d | wc -c)" = 32 ] && ok "ENCRYPTION_KEY is 32 bytes" || bad "ENCRYPTION_KEY is not 32 bytes"
 [ "$(value "$E" STORAGE_BUCKET)" = pranicdoc-uat ] && ok "bucket is pranicdoc-uat" || bad "bucket is not pranicdoc-uat"
 [ "$(value "$E" E2E_TEST_HEALER_ID)" = 00000000-0000-7000-8000-0000000000b1 ] && ok "test healer is healer A" || bad "wrong E2E_TEST_HEALER_ID"
 [ "$(stat -c %a "$E")" = 600 ] && ok "mode 600" || bad "mode $(stat -c %a "$E")"
 leaked=""
-for k in POSTGRES_PASSWORD JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY STORAGE_SECRET_KEY ADMIN_PASSWORD; do
+for k in POSTGRES_PASSWORD JWT_SECRET TEMPLATE_JWT_SECRET ENCRYPTION_KEY INTERNAL_API_KEY STORAGE_SECRET_KEY ADMIN_PASSWORD; do
   v="$(value "$E" "$k")"; [ -n "$v" ] && case "$out" in *"$v"*) leaked="$leaked $k" ;; esac
 done
 [ -z "$leaked" ] && ok "output holds no value" || bad "output holds:$leaked"

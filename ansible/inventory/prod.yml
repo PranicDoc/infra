@@ -1,9 +1,8 @@
+# The prod VM. CI passes ansible_host / ansible_user from the `prod` environment's secrets
+# (VM_HOST, VM_USER); there is deliberately no default address. For a local run add
+# -e ansible_host=<address> -e ansible_user=<user>.
 all:
   children:
     prod:
       hosts:
         prod-vm:
-          # CI passes ansible_host / ansible_user from secrets; these are the
-          # local-run defaults.
-          ansible_host: 213.199.38.16
-          ansible_user: root

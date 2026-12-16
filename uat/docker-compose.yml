@@ -98,7 +98,10 @@ services:
       TEMPLATE_DB_HOST: postgres
       TEMPLATE_DB_USERNAME: uat
       TEMPLATE_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
-      JWT_SECRET: ${JWT_SECRET:?}
+      # pdfWorker signs only its own template logins, so it gets its own key, never cph's
+      # JWT_SECRET. Images before TEMPLATE_JWT_SECRET read JWT_SECRET, so it carries the same value.
+      TEMPLATE_JWT_SECRET: ${TEMPLATE_JWT_SECRET:?}
+      JWT_SECRET: ${TEMPLATE_JWT_SECRET:?}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?}
       CPH_INTERNAL_URL: http://cph:9918/cph
       CORS_ORIGINS: ${BASE_URL:?}

@@ -1,0 +1,18 @@
+---
+# Each part is off until its group_vars switch is turned on, so adding this role to a playbook
+# changes nothing by itself. Turn them on one at a time, with a dry run first.
+
+# fail2ban bans addresses that keep failing SSH logins.
+harden_fail2ban: false
+
+# SSH: keys only, and no root login. The play refuses to run this part while it connects as root
+# or with a password, because that would lock its own next run out.
+harden_ssh: false
+
+# Web ports: 80 and 443 answer only Cloudflare, so nobody can reach the app around Cloudflare.
+# SSH is not touched. The address lists come from Cloudflare when the rules load (at boot and
+# weekly); if they can't be fetched, the last good copy is used, and with none the rules stay off.
+harden_cloudflare_only: false
+harden_cloudflare_ips_v4_url: https://www.cloudflare.com/ips-v4
+harden_cloudflare_ips_v6_url: https://www.cloudflare.com/ips-v6
+harden_web_ports: [80, 443]
