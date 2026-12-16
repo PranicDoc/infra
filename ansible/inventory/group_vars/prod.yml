@@ -20,3 +20,13 @@ service_images:
   ui: ghcr.io/pranicdoc/cph-ui
   pdfworker: ghcr.io/pranicdoc/pdfworker
   creditservice: ghcr.io/pranicdoc/creditservice
+
+# roles/harden: each part stays off until switched on here. Turn them on one at a time and run
+# the Ansible workflow as a dry run first.
+#   harden_fail2ban: bans addresses that keep failing SSH logins.
+#   harden_ssh: keys only, no root login. Needs VM_USER to be a sudo user (not root) with VM_SSH_KEY,
+#     and VM_PASSWORD removed; the play refuses otherwise.
+#   harden_cloudflare_only: ports 80/443 answer Cloudflare's addresses only.
+harden_fail2ban: false
+harden_ssh: false
+harden_cloudflare_only: false

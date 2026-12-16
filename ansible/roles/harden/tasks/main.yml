@@ -1,0 +1,109 @@
+---
+- name: Fail2ban
+  when: harden_fail2ban | bool
+  block:
+    - name: Fail2ban installed
+      ansible.builtin.apt:
+        name: fail2ban
+        state: present
+
+    - name: Fail2ban watches SSH
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        content: |
+          [sshd]
+          enabled = true
+          backend = systemd
+          maxretry = 5
+          findtime = 10m
+          bantime = 1h
+        mode: "0644"
+      notify: Restart fail2ban
+
+    - name: Fail2ban running
+      ansible.builtin.systemd:
+        name: fail2ban
+        enabled: true
+        state: started
+
+- name: SSH keys only, no root login
+  when: harden_ssh | bool
+  block:
+    - name: Not while this play itself logs in as root or with a password
+      ansible.builtin.assert:
+        that:
+          - ansible_user != 'root'
+          - ansible_password is not defined or (ansible_password | length == 0)
+        fail_msg: >-
+          Connect as a sudo user with an SSH key first (VM_USER not root, VM_SSH_KEY set, VM_PASSWORD
+          removed). Turning this on now would lock the next run out.
+
+    - name: SSH settings, kept only if the whole configuration still parses
+      block:
+        - name: SSH settings, ahead of the image's own drop-ins
+          ansible.builtin.copy:
+            dest: /etc/ssh/sshd_config.d/00-hardening.conf
+            content: |
+              # Managed by ansible (roles/harden). sshd keeps the first value it reads, so this file
+              # comes first in sshd_config.d.
+              PermitRootLogin no
+              PasswordAuthentication no
+              KbdInteractiveAuthentication no
+              PubkeyAuthentication yes
+            mode: "0644"
+          notify: Reload ssh
+
+        - name: The whole SSH configuration still parses
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+      rescue:
+        # Never leave a file that would stop sshd from starting at the next reboot.
+        - name: Take the settings back out
+          ansible.builtin.file:
+            path: /etc/ssh/sshd_config.d/00-hardening.conf
+            state: absent
+
+        - name: Stop here
+          ansible.builtin.fail:
+            msg: sshd -t refused the configuration with the hardening file; it was removed again.
+
+- name: Web ports for Cloudflare only
+  when: harden_cloudflare_only | bool
+  block:
+    - name: Tools for the rules
+      ansible.builtin.apt:
+        name: [ipset, iptables, curl]
+        state: present
+
+    - name: Rule script
+      ansible.builtin.template:
+        src: cloudflare-only.sh.j2
+        dest: /usr/local/sbin/cloudflare-only
+        mode: "0755"
+      notify: Apply cloudflare-only rules
+
+    - name: Rules load after Docker at every boot
+      ansible.builtin.copy:
+        src: cloudflare-only.service
+        dest: /etc/systemd/system/cloudflare-only.service
+        mode: "0644"
+      notify: Apply cloudflare-only rules
+
+    - name: Weekly refresh of Cloudflare's addresses (unit)
+      ansible.builtin.copy:
+        src: cloudflare-only.timer
+        dest: /etc/systemd/system/cloudflare-only.timer
+        mode: "0644"
+      notify: Apply cloudflare-only rules
+
+    - name: Rules and refresh enabled
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        daemon_reload: true
+      loop: [cloudflare-only.service, cloudflare-only.timer]
+
+    - name: Refresh timer running
+      ansible.builtin.systemd:
+        name: cloudflare-only.timer
+        state: started

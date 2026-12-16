@@ -12,6 +12,8 @@ b64() { openssl rand -base64 "$1" | tr -d '\n'; }
 declare -A make=(
   [POSTGRES_PASSWORD]='hex 24'
   [JWT_SECRET]='b64 64'
+  [TEMPLATE_JWT_SECRET]='b64 64'
+  [REDIS_PASSWORD]='hex 24'
   [ENCRYPTION_KEY]='b64 32'
   [INTERNAL_API_KEY]='hex 32'
   [CREDIT_API_KEY]='hex 32'

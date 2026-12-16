@@ -1,0 +1,80 @@
+#!/bin/bash
+# Managed by ansible (roles/harden). New connections to the web ports ({{ harden_web_ports | join(', ') }})
+# from the internet are dropped unless they come from Cloudflare. SSH and container-to-container
+# traffic are untouched. Docker publishes ports past ufw and INPUT, so the rule sits in DOCKER-USER
+# (matched on the port the client dialled) as well as in INPUT (for anything listening on the host).
+# Safe to run again: it rebuilds its own chain and hooks and nothing else.
+set -euo pipefail
+
+state=/var/lib/cloudflare-only
+iface="$(ip -4 route show default | awk '{print $5; exit}')"
+ports=({{ harden_web_ports | join(' ') }})
+mkdir -p "$state"
+
+# fetch <url> <file>: keep the last good copy unless the new one is a non-empty list of networks.
+fetch() {
+  local tmp
+  tmp="$(mktemp)"
+  if curl -fsS --max-time 20 "$1" -o "$tmp" && [ -s "$tmp" ] \
+    && ! grep -vqE '^[0-9a-fA-F:.]+/[0-9]{1,3}$' "$tmp"; then
+    mv "$tmp" "$2"
+  else
+    rm -f "$tmp"
+    echo "cloudflare-only: could not refresh $1; using the last good copy" >&2
+  fi
+}
+fetch "{{ harden_cloudflare_ips_v4_url }}" "$state/ips-v4"
+fetch "{{ harden_cloudflare_ips_v6_url }}" "$state/ips-v6"
+
+# nginx include with the same lists, so nginx logs and forwards the visitor's address
+# (CF-Connecting-IP) instead of Cloudflare's. Written as a whole file into its own folder, so a
+# folder mounted into the nginx container sees the new copy. nginx reads it at its next reload.
+mkdir -p "$state/nginx"
+if [ -s "$state/ips-v4" ]; then
+  tmp="$(mktemp "$state/nginx/.realip.XXXXXX")"
+  {
+    echo "# Managed by ansible (roles/harden): Cloudflare's addresses, refreshed weekly."
+    cat "$state/ips-v4" "$state/ips-v6" 2>/dev/null | sed 's/^/set_real_ip_from /; s/$/;/'
+    echo "real_ip_header CF-Connecting-IP;"
+  } > "$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$state/nginx/realip.conf"
+fi
+
+if [ -z "$iface" ] || [ ! -s "$state/ips-v4" ]; then
+  echo "cloudflare-only: no default interface or no Cloudflare list yet; rules NOT applied" >&2
+  exit 1
+fi
+
+# apply <iptables|ip6tables> <ipset family> <list file> <set name>
+apply() {
+  local ipt="$1" family="$2" list="$3" set="$4" chain=CF-ONLY hook port
+  ipset create "$set" hash:net family "$family" -exist
+  ipset create "$set-new" hash:net family "$family" -exist
+  ipset flush "$set-new"
+  while read -r net; do ipset add "$set-new" "$net" -exist; done < "$list"
+  ipset swap "$set-new" "$set"
+  ipset destroy "$set-new"
+
+  "$ipt" -N "$chain" 2>/dev/null || "$ipt" -F "$chain"
+  "$ipt" -A "$chain" -m set --match-set "$set" src -j RETURN
+  "$ipt" -A "$chain" -j DROP
+
+  # Hooks: removed (every copy) and put back at the top, so a rerun never stacks them.
+  for port in "${ports[@]}"; do
+    hook=(INPUT -i "$iface" -p tcp --dport "$port" -m conntrack --ctstate NEW -j "$chain")
+    while "$ipt" -D "${hook[@]}" 2>/dev/null; do :; done
+    "$ipt" -I "${hook[@]}"
+    if "$ipt" -nL DOCKER-USER >/dev/null 2>&1; then
+      hook=(DOCKER-USER -i "$iface" -p tcp -m conntrack --ctstate NEW --ctorigdstport "$port" -j "$chain")
+      while "$ipt" -D "${hook[@]}" 2>/dev/null; do :; done
+      "$ipt" -I "${hook[@]}"
+    fi
+  done
+}
+
+apply iptables inet "$state/ips-v4" cloudflare4
+if [ -s "$state/ips-v6" ] && ip -6 route show default | grep -q .; then
+  apply ip6tables inet6 "$state/ips-v6" cloudflare6
+fi
+echo "cloudflare-only: web ports {{ harden_web_ports | join(', ') }} on $iface answer Cloudflare only"

@@ -58,6 +58,7 @@ services:
       PGBOUNCER_HOST: pgbouncer
       PGBOUNCER_PORT: 6432
       SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       MANAGEMENT_HEALTH_REDIS_ENABLED: "true"
       JWT_SECRET: ${JWT_SECRET:?}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
@@ -98,7 +99,10 @@ services:
       TEMPLATE_DB_HOST: postgres
       TEMPLATE_DB_USERNAME: uat
       TEMPLATE_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
-      JWT_SECRET: ${JWT_SECRET:?}
+      # pdfWorker signs only its own template logins, so it gets its own key, never cph's
+      # JWT_SECRET. Images before TEMPLATE_JWT_SECRET read JWT_SECRET, so it carries the same value.
+      TEMPLATE_JWT_SECRET: ${TEMPLATE_JWT_SECRET:?}
+      JWT_SECRET: ${TEMPLATE_JWT_SECRET:?}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?}
       CPH_INTERNAL_URL: http://cph:9918/cph
       CORS_ORIGINS: ${BASE_URL:?}
@@ -122,8 +126,9 @@ services:
       CREDIT_DB_USERNAME: uat
       CREDIT_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       SERVICE_API_KEY: ${CREDIT_API_KEY:?}
-      # Takes no money.
+      # Takes no money. The prod profile refuses the no-op gateway unless it is allowed here.
       PAYMENT_GATEWAY: noop
+      ALLOW_NOOP_PAYMENT_GATEWAY: "true"
       MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9112/credits/actuator/health"]
@@ -183,6 +188,16 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    # A password, so nothing else on the network can read or change sessions and rate limits. Set in
+    # a config file, not on the command line, so it does not show in the process list.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
     restart: unless-stopped
     mem_limit: 128m
 

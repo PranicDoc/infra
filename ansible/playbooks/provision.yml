@@ -6,3 +6,5 @@
     - base
     - docker
     - app
+    # Off until its switches in inventory/group_vars/prod.yml are turned on.
+    - harden
