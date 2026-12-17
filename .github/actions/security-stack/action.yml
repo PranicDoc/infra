@@ -1,0 +1,96 @@
+name: Security checks against a throwaway stack
+description: >
+  Starts the whole app from uat/ with fresh secrets and seeded accounts, runs read-only HTTP probes
+  and a cross-account access-control (IDOR) test, then an OWASP ZAP baseline (passive) and a
+  time-bounded ZAP full active scan. Attack traffic hits this throwaway stack only. Everything is
+  removed afterwards. Reports are left in uat/security/reports for the caller to upload.
+
+inputs:
+  cph_image:        {description: cph image reference, required: true}
+  ui_image:         {description: cph-ui image reference, required: true}
+  pdfworker_image:  {description: pdfworker image reference, required: true}
+  creditservice_image: {description: creditservice image reference, required: true}
+  registry_token:   {description: Token that may read the images on ghcr.io, required: true}
+  active_scan:      {description: Run the ZAP full active scan ("true"/"false"), required: false, default: "true"}
+
+runs:
+  using: composite
+  steps:
+    - name: Sign in to the registry
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.registry_token }}
+      run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+    - name: Environment file
+      shell: bash
+      env:
+        CPH_IMAGE: ${{ inputs.cph_image }}
+        UI_IMAGE: ${{ inputs.ui_image }}
+        PDFWORKER_IMAGE: ${{ inputs.pdfworker_image }}
+        CREDITSERVICE_IMAGE: ${{ inputs.creditservice_image }}
+      run: |
+        echo "127.0.0.1 s3.test pranicdoc-uat.s3.test" | sudo tee -a /etc/hosts >/dev/null
+        file="$RUNNER_TEMP/uat.env"
+        rm -f "$file"
+        for key in CPH_IMAGE UI_IMAGE PDFWORKER_IMAGE CREDITSERVICE_IMAGE; do
+          printf '%s=%s\n' "$key" "${!key}" >> "$file"
+        done
+        printf '%s\n' BASE_URL=http://localhost STORAGE_ENDPOINT=http://s3.test:8333 STORAGE_HOST=s3.test \
+          CI_STORAGE_ALIAS=s3.test CI_BUCKET_ALIAS=pranicdoc-uat.s3.test \
+          HTTPS_PORT=18443 >> "$file"
+        bash "$GITHUB_ACTION_PATH/../../../scripts/env/gen-env.sh" "$file"
+        sed -nE "s/^[A-Z_]*(PASSWORD|SECRET|_KEY)='(.*)'$/::add-mask::\2/p" "$file"
+
+    - name: Start and seed the stack
+      shell: bash
+      run: |
+        root="$GITHUB_ACTION_PATH/../../.."
+        file="$RUNNER_TEMP/uat.env"
+        bash "$root/scripts/env/up.sh" "$file"
+        bash "$root/scripts/env/smoke.sh" "$file" http://localhost
+
+    - name: Read-only probes and cross-account (IDOR) test
+      shell: bash
+      run: |
+        root="$GITHUB_ACTION_PATH/../../.."
+        mkdir -p "$root/uat/security/reports"
+        SECURITY_REPORT="$root/uat/security/reports/security-checks.md" \
+          bash "$root/uat/security/run-security.sh" "$RUNNER_TEMP/uat.env" http://localhost
+
+    - name: ZAP baseline (passive)
+      shell: bash
+      run: |
+        root="$GITHUB_ACTION_PATH/../../.."
+        wd="$root/uat/security/reports"; mkdir -p "$wd"; chmod 777 "$wd"
+        docker run --rm --network host -v "$wd:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+          zap-baseline.py -t http://localhost -r zap-baseline.html -J zap-baseline.json -I || true
+        echo "ZAP baseline done"
+
+    - name: ZAP full active scan (bounded)
+      if: ${{ inputs.active_scan == 'true' }}
+      shell: bash
+      run: |
+        root="$GITHUB_ACTION_PATH/../../.."
+        wd="$root/uat/security/reports"; mkdir -p "$wd"; chmod 777 "$wd"
+        # Active scan: sends real attack payloads (SQLi, XSS, etc.). Safe here — throwaway stack, no real data.
+        # -m 3: at most 3 minutes spidering before the active scan; -I: report findings without failing the step.
+        # Hard-capped at 25 min with `timeout` (composite-action steps can't use timeout-minutes).
+        timeout 1500 docker run --rm --network host -v "$wd:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+          zap-full-scan.py -t http://localhost -r zap-full.html -J zap-full.json -m 3 -I || true
+        echo "ZAP full active scan done"
+
+    - name: Stack logs
+      if: failure()
+      shell: bash
+      run: |
+        [ -f "$RUNNER_TEMP/uat.env" ] || exit 0
+        docker compose -f "$GITHUB_ACTION_PATH/../../../uat/docker-compose.yml" --env-file "$RUNNER_TEMP/uat.env" logs --tail=200
+
+    - name: Remove the stack
+      if: always()
+      shell: bash
+      run: |
+        [ -f "$RUNNER_TEMP/uat.env" ] || exit 0
+        docker compose -f "$GITHUB_ACTION_PATH/../../../uat/docker-compose.yml" --env-file "$RUNNER_TEMP/uat.env" --profile tools down -v
+        rm -f "$RUNNER_TEMP/uat.env"
