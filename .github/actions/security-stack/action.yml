@@ -37,7 +37,8 @@ runs:
           printf '%s=%s\n' "$key" "${!key}" >> "$file"
         done
         printf '%s\n' BASE_URL=http://localhost STORAGE_ENDPOINT=http://s3.test:8333 STORAGE_HOST=s3.test \
-          CI_STORAGE_ALIAS=s3.test CI_BUCKET_ALIAS=pranicdoc-uat.s3.test >> "$file"
+          CI_STORAGE_ALIAS=s3.test CI_BUCKET_ALIAS=pranicdoc-uat.s3.test \
+          HTTPS_PORT=18443 >> "$file"
         bash "$GITHUB_ACTION_PATH/../../../scripts/env/gen-env.sh" "$file"
         sed -nE "s/^[A-Z_]*(PASSWORD|SECRET|_KEY)='(.*)'$/::add-mask::\2/p" "$file"
 
