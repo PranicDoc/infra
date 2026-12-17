@@ -69,13 +69,13 @@ runs:
     - name: ZAP full active scan (bounded)
       if: ${{ inputs.active_scan == 'true' }}
       shell: bash
-      timeout-minutes: 25
       run: |
         root="$GITHUB_ACTION_PATH/../../.."
         wd="$root/uat/security/reports"; mkdir -p "$wd"; chmod 777 "$wd"
         # Active scan: sends real attack payloads (SQLi, XSS, etc.). Safe here — throwaway stack, no real data.
         # -m 3: at most 3 minutes spidering before the active scan; -I: report findings without failing the step.
-        docker run --rm --network host -v "$wd:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+        # Hard-capped at 25 min with `timeout` (composite-action steps can't use timeout-minutes).
+        timeout 1500 docker run --rm --network host -v "$wd:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
           zap-full-scan.py -t http://localhost -r zap-full.html -J zap-full.json -m 3 -I || true
         echo "ZAP full active scan done"
 
