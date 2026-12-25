@@ -25,6 +25,8 @@
     env_name: "" # the environment being deployed; checked against the server's marker
     services: []
     version: ""
+    pins_override: {} # optional {service: image ref}: deploy exactly these, e.g. to roll back
+    versioned: "{{ version | length > 0 or pins_override | length > 0 }}" # pinned, own registry login
     registry: ghcr.io
     registry_user: ""
     registry_token: ""
@@ -60,47 +62,14 @@
           vars:
             override_path: "{{ override_file }}"
 
-        - name: Current pins file
-          ansible.builtin.stat:
-            path: "{{ versions_file }}"
-          register: versions_stat
-
-        - name: Read current pins
-          when: versions_stat.stat.exists
-          ansible.builtin.slurp:
-            src: "{{ versions_file }}"
-          register: versions_raw
-
-        - name: Current pins
-          ansible.builtin.set_fact:
-            deployed_versions: "{{ (versions_raw.content | b64decode | from_yaml) if versions_stat.stat.exists else {} }}"
-
-        # Repo digest of the image each container runs now — the rollback target when a service has
-        # no pin yet (first versioned deploy). A service that isn't running yields nothing.
-        - name: Image each service runs now
-          ansible.builtin.shell:
-            cmd: >-
-              set -o pipefail;
-              docker image inspect -f '{% raw %}{{index .RepoDigests 0}}{% endraw %}'
-              "$(docker inspect -f '{% raw %}{{.Image}}{% endraw %}' "$(docker compose ps -q {{ item }})")"
-            chdir: "{{ app_dir }}"
-            executable: /bin/bash
-          loop: "{{ services }}"
-          register: running
-          changed_when: false
-          failed_when: false
-
-        - name: Running digests
-          vars:
-            found: "{{ running.results | selectattr('rc', 'eq', 0) | selectattr('stdout', 'search', '@sha256:') | list }}"
-          ansible.builtin.set_fact:
-            running_digests: "{{ dict(found | map(attribute='item') | zip(found | map(attribute='stdout'))) }}"
+        - name: What runs now
+          ansible.builtin.include_tasks: deploy-tasks/current-state.yml
 
         - name: What to roll back to
           ansible.builtin.include_tasks: deploy-tasks/rollback-refs.yml
 
         - name: Throwaway registry config (versioned deploys)
-          when: version | length > 0
+          when: versioned | bool
           ansible.builtin.tempfile:
             state: directory
             suffix: docker-config
@@ -108,12 +77,12 @@
 
         - name: Docker environment for registry access
           ansible.builtin.set_fact:
-            docker_env: "{{ {'DOCKER_CONFIG': docker_config_dir.path} if version | length > 0 else {} }}"
+            docker_env: "{{ {'DOCKER_CONFIG': docker_config_dir.path} if versioned | bool else {} }}"
 
         - name: Deploy and verify
           block:
             - name: Log in to the registry
-              when: version | length > 0 and registry_token | length > 0
+              when: versioned | bool and registry_token | length > 0
               ansible.builtin.command:
                 cmd: docker login {{ registry }} -u {{ registry_user }} --password-stdin
                 stdin: "{{ registry_token }}"
@@ -200,9 +169,9 @@
             - name: Fail the deploy
               ansible.builtin.fail:
                 msg: >-
-                  {% if restarted | bool %}{{ services | join(', ') }} at {{ version | default('latest', true) }}
+                  {% if restarted | bool %}{{ services | join(', ') }} at {{ version | default('the given images' if pins_override else 'latest', true) }}
                   did not become healthy (logs above); rolled back to {{ restore_pins }}.
-                  {% else %}Deploy of {{ services | join(', ') }} at {{ version | default('latest', true) }} failed
+                  {% else %}Deploy of {{ services | join(', ') }} at {{ version | default('the given images' if pins_override else 'latest', true) }} failed
                   before anything was restarted (see the failed task above: {{ ansible_failed_task.name }});
                   the running services were not touched.{% endif %}
 
@@ -214,7 +183,7 @@
                 state: absent
 
             - name: Drop the throwaway registry config
-              when: version | length > 0
+              when: versioned | bool
               ansible.builtin.file:
                 path: "{{ docker_config_dir.path }}"
                 state: absent

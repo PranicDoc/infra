@@ -1,0 +1,27 @@
+---
+# Read-only: writes what each service of the VM runs, as one line of JSON {service: image ref}, to
+# pins_file on the machine running Ansible. A pin wins; an unpinned service gives its running digest.
+# Run by .github/workflows/deploy-vm.yml with read_only, before a deploy.
+- name: What the VM runs
+  hosts: "{{ target_group | default('prod') }}"
+  gather_facts: false
+  vars:
+    target_group: prod
+    env_name: ""
+    services: []
+    pins_file: ""
+    versions_file: "{{ app_dir }}/deployed-versions.yml"
+  tasks:
+    - name: Right machine
+      ansible.builtin.include_tasks: deploy-tasks/check-environment.yml
+
+    - name: What runs now
+      ansible.builtin.include_tasks: deploy-tasks/current-state.yml
+
+    - name: Write the pins for the caller
+      ansible.builtin.copy:
+        content: "{{ running_digests | combine(deployed_versions) | to_json }}\n"
+        dest: "{{ pins_file }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false

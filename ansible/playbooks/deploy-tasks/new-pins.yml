@@ -2,12 +2,24 @@
 # Pins after this deploy: every existing pin, with the deployed services moved to <repo>:<version>.
 # No version (legacy callers: old build-and-push, rollback-cph, deploy-branch) unpins those services,
 # so compose runs the compose file's image (:latest) as before pinning existed.
-# Inputs: deployed_versions, services, service_images, version
+# pins_override gives the image ref of a service instead of <repo>:<version> (a rollback, or a gate's
+# exact images). With it, a deployed service that has neither is refused rather than unpinned.
+# Inputs: deployed_versions, services, service_images, version, pins_override
 # Output: new_pins
+- name: Every service has an image
+  when: pins_override | default({}) | length > 0 and version | length == 0
+  ansible.builtin.assert:
+    that: services | difference(pins_override.keys()) | length == 0
+    fail_msg: "No image given for {{ services | difference(pins_override.keys()) | join(', ') }}"
+
 - name: New pins
   ansible.builtin.set_fact:
     new_pins: >-
-      {{ (deployed_versions | dict2items | rejectattr('key', 'in', services) | items2dict)
-         if version | length == 0 else
-         deployed_versions | combine(dict(services | zip(services | map('extract', service_images)
-                                     | map('regex_replace', '$', ':' ~ version)))) }}
+      {{ (base | dict2items | rejectattr('key', 'in', services) | items2dict)
+         if version | length == 0 and given | length == 0 else
+         base | combine(dict(services | zip(services | map('extract', service_images)
+                             | map('regex_replace', '$', ':' ~ version))) if version | length > 0 else {})
+              | combine(dict(given | dict2items | selectattr('key', 'in', services) | items2dict)) }}
+  vars:
+    base: "{{ deployed_versions }}"
+    given: "{{ pins_override | default({}) }}"
