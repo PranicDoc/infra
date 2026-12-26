@@ -54,7 +54,10 @@ runs:
         pip install --quiet 'ansible-core==2.17.*'
         if [ -z "$KEY" ]; then sudo apt-get install -y -qq sshpass >/dev/null; fi
 
+    # Only provision.yml (roles/harden) uses a collection. Everything else, deploys above all, runs on
+    # ansible-core alone, so it doesn't depend on galaxy.ansible.com being up.
     - name: Collections
+      if: inputs.playbook == 'provision.yml'
       shell: bash
       working-directory: ${{ github.action_path }}/../../../ansible
       run: ansible-galaxy collection install -r requirements.yml >/dev/null
