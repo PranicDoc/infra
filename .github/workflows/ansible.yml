@@ -43,15 +43,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ansible-core==2.17.* ansible-lint==24.*
-      - run: ansible-galaxy collection install -r requirements.yml
-      - run: ansible-playbook playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml --syntax-check
-      - run: ansible-lint playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml tests/deploy-override.yml tests/deploy-env.yml tests/deploy-environment.yml tests/new-env.yml
+      # Before the collections are installed: deploys run without them (.github/actions/ansible-vm).
+      - run: ansible-playbook playbooks/deploy.yml playbooks/ping.yml --syntax-check
       - name: Deploy pinning tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-override.yml
       - name: Deploy env var tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-env.yml
       - name: Deploy target tests (localhost)
         run: ansible-playbook -i localhost, tests/deploy-environment.yml
+      - run: ansible-galaxy collection install -r requirements.yml
+      - run: ansible-playbook playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml --syntax-check
+      - run: ansible-lint playbooks/provision.yml playbooks/deploy.yml playbooks/ping.yml playbooks/new-env.yml tests/deploy-override.yml tests/deploy-env.yml tests/deploy-environment.yml tests/new-env.yml
       - name: New environment tests (localhost)
         run: ansible-playbook -i localhost, tests/new-env.yml
 
