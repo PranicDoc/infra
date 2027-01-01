@@ -86,3 +86,61 @@ jobs:
           path: cph/e2e/test-results/**/*.png
           retention-days: 7
           if-no-files-found: ignore
+
+  # Full security pass against the same kind of throwaway stack: read-only header/cookie/CORS/
+  # exposed-path probes, a cross-account access-control (IDOR) test with the seeded healers, and
+  # OWASP ZAP (passive baseline + a time-bounded active scan). Attack traffic hits this stack only.
+  security:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: PranicDoc/cph
+          ref: main
+          path: cph
+          persist-credentials: false
+      - name: Build cph and the UI
+        env:
+          DOCKER_BUILDKIT: "1"
+          GPR_KEY: ${{ secrets.GPR_KEY }}
+        run: |
+          [ -n "$GPR_KEY" ] || { echo "::error::secret GPR_KEY is not set"; exit 1; }
+          docker build -t uat-cph:ci --build-arg GPR_USER="$GITHUB_ACTOR" --build-arg GPR_KEY cph/app
+          docker build -t uat-ui:ci cph/ui
+      - name: Latest released worker and credit service
+        id: released
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest() {
+            local pull tag
+            pull="$(curl -fsS -u "$GITHUB_ACTOR:$TOKEN" "https://ghcr.io/token?scope=repository:pranicdoc/$1:pull" | jq -r .token)"
+            tag="$(curl -fsS -H "Authorization: Bearer $pull" "https://ghcr.io/v2/pranicdoc/$1/tags/list?n=1000" |
+              jq -r '.tags[]' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            [ -n "$tag" ] || { echo "::error::no released image of $1" >&2; return 1; }
+            echo "ghcr.io/pranicdoc/$1:$tag"
+          }
+          pdfworker="$(latest pdfworker)"
+          creditservice="$(latest creditservice)"
+          printf 'pdfworker=%s\ncreditservice=%s\n' "$pdfworker" "$creditservice" | tee -a "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/security-stack
+        with:
+          cph_image: uat-cph:ci
+          ui_image: uat-ui:ci
+          pdfworker_image: ${{ steps.released.outputs.pdfworker }}
+          creditservice_image: ${{ steps.released.outputs.creditservice }}
+          registry_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: uat/security/reports/**
+          retention-days: 14
+          if-no-files-found: warn
